@@ -6,20 +6,17 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Baseline')]
     [string] $TestResults,
     [Parameter(ParameterSetName = 'Baseline')]
-    [string] $ExpectedCases
+    [ValidateNotNullOrEmpty()]
+    [string] $ExpectedCases = (Join-Path $PSScriptRoot 'current-editmode.txt')
 )
 
 $ErrorActionPreference = 'Stop'
 $coreName = 'com.ikargames.core'
 
 if ($PSCmdlet.ParameterSetName -eq 'Baseline') {
-    $expected = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'v2-expected-editmode.txt'))
-    if ($expected.Count -ne 85) {
-        throw 'The v2 baseline must list 85 cases.'
-    }
-    # The optional file lists additional NUnit fullnames, one per line.
-    if ($ExpectedCases) {
-        $expected += Get-Content -LiteralPath $ExpectedCases
+    $expected = @(Get-Content -LiteralPath $ExpectedCases)
+    if ($expected.Count -eq 0) {
+        throw 'The expected Edit Mode case list is empty.'
     }
     $expectedNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($name in $expected) {
@@ -30,6 +27,9 @@ if ($PSCmdlet.ParameterSetName -eq 'Baseline') {
 
     [xml] $report = Get-Content -LiteralPath $TestResults -Raw
     $tests = @($report.SelectNodes('/test-run//test-case'))
+    if ($tests.Count -eq 0) {
+        throw 'The NUnit report does not contain Edit Mode cases.'
+    }
     $actualNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($test in $tests) {
         $name = $test.GetAttribute('fullname')
@@ -43,7 +43,8 @@ if ($PSCmdlet.ParameterSetName -eq 'Baseline') {
         $actualNames | Where-Object { !$expectedNames.Contains($_) } | ForEach-Object { Write-Host "Unexpected: $_" }
         throw 'The NUnit report does not match the expected Edit Mode cases.'
     }
-    if ($report.'test-run'.result -cne 'Passed' -or @($tests | Where-Object result -CNE 'Passed').Count -ne 0) {
+    if ($report.DocumentElement.GetAttribute('result') -cne 'Passed' -or
+        @($tests | Where-Object { $_.GetAttribute('result') -cne 'Passed' }).Count -ne 0) {
         throw 'The NUnit report contains cases that did not pass.'
     }
 

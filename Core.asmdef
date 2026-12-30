@@ -4,6 +4,7 @@
     "references": [
         "Core.Currencies.Unity",
         "Core.EffectSystem",
+        "Core.Events",
         "Core.Inventory",
         "Core.Purchase",
         "Core.ResourceLoader",

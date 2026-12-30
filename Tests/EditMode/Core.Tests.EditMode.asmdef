@@ -23,7 +23,6 @@
         "Core.UI",
         "Core.Utilities",
         "FolderStructureGenerator",
-        "UniRx",
         "UniTask",
         "Unity.Addressables",
         "Unity.ResourceManager",

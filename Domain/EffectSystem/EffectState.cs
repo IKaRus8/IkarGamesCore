@@ -21,10 +21,14 @@ namespace Core.EffectSystem
             RemainingDuration = duration;
         }
 
-        internal void Reapply(int addedStacks, int duration, int maxStacks)
+        internal bool Reapply(int addedStacks, int duration, int maxStacks)
         {
-            Stacks = (int)Math.Min((long)Stacks + addedStacks, maxStacks);
-            RemainingDuration = Math.Max(RemainingDuration, duration);
+            var stacks = (int)Math.Min((long)Stacks + addedStacks, maxStacks);
+            var remainingDuration = Math.Max(RemainingDuration, duration);
+            var changed = stacks != Stacks || remainingDuration != RemainingDuration;
+            Stacks = stacks;
+            RemainingDuration = remainingDuration;
+            return changed;
         }
 
         internal bool AdvanceDuration()

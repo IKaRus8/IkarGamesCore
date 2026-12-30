@@ -5,7 +5,8 @@ namespace Core.Currencies.Interfaces
     /// </summary>
     /// <remarks>
     /// Изменение на целую сумму должно быть точным. Для дробной суммы допустима погрешность
-    /// не более 0,001 % от запрошенной суммы.
+    /// не более 0,001 % от запрошенной суммы. О принятом изменении сообщает событие
+    /// <see cref="CurrencyBalanceChanged"/>.
     /// </remarks>
     public interface ICurrency
     {
@@ -15,9 +16,9 @@ namespace Core.Currencies.Interfaces
         string Id { get; }
 
         /// <summary>
-        /// Текущий баланс и подписка на его изменения.
+        /// Текущий баланс. При подключении подписчик читает это значение самостоятельно.
         /// </summary>
-        IReadOnlyValue<float> ValueRx { get; }
+        float Balance { get; }
 
         /// <summary>
         /// Пополняет баланс и сообщает об успехе. Ноль допустим без изменения баланса.

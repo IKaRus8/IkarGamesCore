@@ -4,6 +4,7 @@ using System.IO;
 using System.Reflection;
 using Core.Currencies;
 using Core.Currencies.Interfaces;
+using Core.Events;
 using Core.Inventory;
 using Core.Resources;
 using Core.Rewards;
@@ -13,7 +14,6 @@ using Core.Utilities.Tools.Logger;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
-using UniRx;
 using InventoryStore = Core.Inventory.Inventory;
 using Zenject;
 
@@ -210,7 +210,8 @@ namespace Core.Tests.EditMode
         public void UnitySaveTransactionUsesWrapperAndUpdatesEveryBalanceBeforeNotifying()
         {
             using var saves = new SaveService(_file);
-            using var currencies = new CurrenciesController(saves);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(saves, bus);
             saves.Set("save.gold", 10f);
             saves.Set("save.gems", 8f);
             var gold = currencies.GetCurrency("gold");
@@ -218,15 +219,9 @@ namespace Core.Tests.EditMode
             ISaveTransaction captured = null;
             var observed = new List<(string Name, float Gold, float Gems, int Reward, bool TokenActive)>();
 
-            void Observe(string name)
-            {
-                if (captured != null)
-                    observed.Add((name, gold.ValueRx.Value, gems.ValueRx.Value,
-                        saves.Get<int>("reward"), captured.IsActiveFor(saves)));
-            }
-
-            using var goldSubscription = gold.ValueRx.Subscribe(_ => Observe("gold"));
-            using var gemsSubscription = gems.ValueRx.Subscribe(_ => Observe("gems"));
+            using var subscription = bus.Subscribe<CurrencyBalanceChanged>(change =>
+                observed.Add((change.CurrencyId, gold.Balance, gems.Balance,
+                    saves.Get<int>("reward"), captured?.IsActiveFor(saves) ?? false)));
             Assert.That(saves.TryStage(token =>
             {
                 captured = token;
@@ -234,8 +229,8 @@ namespace Core.Tests.EditMode
                 Assert.That(currencies.TrySpend("gold", 3f, token), Is.True);
                 Assert.That(currencies.TrySpend("gems", 2f, token), Is.True);
                 saves.Set("reward", 1);
-                Assert.That(gold.ValueRx.Value, Is.EqualTo(10f));
-                Assert.That(gems.ValueRx.Value, Is.EqualTo(8f));
+                Assert.That(gold.Balance, Is.EqualTo(10f));
+                Assert.That(gems.Balance, Is.EqualTo(8f));
                 Assert.That(observed, Is.Empty);
                 return true;
             }), Is.True);
@@ -263,10 +258,11 @@ namespace Core.Tests.EditMode
             var saves = new MemorySaveService();
             saves.Set("save.gold", 10f);
             saves.Set("reward", 1);
-            using var currencies = new CurrenciesController(saves);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(saves, bus);
             var gold = currencies.GetCurrency("gold");
             var observed = new List<float>();
-            using var subscription = gold.ValueRx.Subscribe(observed.Add);
+            using var subscription = bus.Subscribe<CurrencyBalanceChanged>(change => observed.Add(change.Balance));
             ISaveTransaction captured = null;
 
             bool Prepare(ISaveTransaction token)
@@ -289,7 +285,7 @@ namespace Core.Tests.EditMode
             Assert.That(saves.Get<int>("reward"), Is.EqualTo(1));
             Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(10f));
             Assert.That(saves.Writes, Has.Count.EqualTo(2));
-            Assert.That(observed, Is.EqualTo(new[] { 10f }));
+            Assert.That(observed, Is.Empty);
 
             Assert.That(saves.TryStage(token =>
             {
@@ -297,7 +293,7 @@ namespace Core.Tests.EditMode
                 return currencies.TrySpend("gold", 2f, token);
             }), Is.True);
             Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(8f));
-            Assert.That(observed, Is.EqualTo(new[] { 10f, 8f }));
+            Assert.That(observed, Is.EqualTo(new[] { 8f }));
         }
 
         [TestCase(StoreKind.Memory, false,
@@ -317,8 +313,9 @@ namespace Core.Tests.EditMode
             var saves = OpenSaveService(store);
             using var disposal = saves as IDisposable;
             saves.Set("save.gold", 10f);
-            using var currencies = new CurrenciesController(saves);
-            using var otherCurrencies = new CurrenciesController(saves);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(saves, bus);
+            using var otherCurrencies = new CurrenciesController(saves, bus);
             ICurrency wallet = null;
             ICurrency otherWallet = null;
 
@@ -327,8 +324,8 @@ namespace Core.Tests.EditMode
                 Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(4f));
                 wallet = currencies.GetCurrency("gold");
                 otherWallet = otherCurrencies.GetCurrency("gold");
-                Assert.That(wallet.ValueRx.Value, Is.EqualTo(10f));
-                Assert.That(otherWallet.ValueRx.Value, Is.EqualTo(10f));
+                Assert.That(wallet.Balance, Is.EqualTo(10f));
+                Assert.That(otherWallet.Balance, Is.EqualTo(10f));
                 if (throws)
                     throw new InvalidOperationException("The last change failed.");
 
@@ -349,8 +346,8 @@ namespace Core.Tests.EditMode
             Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(10f));
             Assert.That(currencies.GetCurrency("gold"), Is.SameAs(wallet));
             Assert.That(otherCurrencies.GetCurrency("gold"), Is.SameAs(otherWallet));
-            Assert.That(wallet.ValueRx.Value, Is.EqualTo(10f));
-            Assert.That(otherWallet.ValueRx.Value, Is.EqualTo(10f));
+            Assert.That(wallet.Balance, Is.EqualTo(10f));
+            Assert.That(otherWallet.Balance, Is.EqualTo(10f));
             Assert.That(wallet.TryAdd(2f), Is.True);
             Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(12f));
         }
@@ -366,14 +363,18 @@ namespace Core.Tests.EditMode
             var saves = OpenSaveService(store);
             using var disposal = saves as IDisposable;
             saves.Set("save.gold", 10f);
-            using var currencies = new CurrenciesController(saves);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(saves, bus);
             ICurrency wallet = null;
+            var observed = new List<(string CurrencyId, float Balance)>();
+            using var subscription = bus.Subscribe<CurrencyBalanceChanged>(change =>
+                observed.Add((change.CurrencyId, change.Balance)));
 
             bool ReadWallet()
             {
                 Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(4f));
                 wallet = currencies.GetCurrency("gold");
-                Assert.That(wallet.ValueRx.Value, Is.EqualTo(10f));
+                Assert.That(wallet.Balance, Is.EqualTo(10f));
                 return true;
             }
 
@@ -384,10 +385,11 @@ namespace Core.Tests.EditMode
             }), Is.True);
 
             Assert.That(currencies.GetCurrency("gold"), Is.SameAs(wallet));
-            Assert.That(wallet.ValueRx.Value, Is.EqualTo(4f));
+            Assert.That(wallet.Balance, Is.EqualTo(4f));
             Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(4f));
             Assert.That(wallet.TryAdd(2f), Is.True);
             Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(6f));
+            Assert.That(observed, Is.EqualTo(new[] { ("gold", 4f), ("gold", 6f) }));
         }
 
         private ISaveService OpenSaveService(StoreKind store) => store switch
@@ -405,9 +407,10 @@ namespace Core.Tests.EditMode
             var foreign = new MemorySaveService();
             saves.Seed("save.gold", 10f);
             foreign.Seed("save.gold", 10f);
-            using var currencies = new CurrenciesController(saves);
-            using var secondController = new CurrenciesController(saves);
-            using var foreignCurrencies = new CurrenciesController(foreign);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(saves, bus);
+            using var secondController = new CurrenciesController(saves, bus);
+            using var foreignCurrencies = new CurrenciesController(foreign, bus);
 
             Assert.That(saves.TryStage(token =>
             {
@@ -426,8 +429,8 @@ namespace Core.Tests.EditMode
 
             Assert.That(saves.Writes, Is.EqualTo(new[] { ("save.gold", (object)6f) }));
             Assert.That(foreign.Writes, Is.Empty);
-            Assert.That(currencies.GetCurrency("gold").ValueRx.Value, Is.EqualTo(6f));
-            Assert.That(foreignCurrencies.GetCurrency("gold").ValueRx.Value, Is.EqualTo(10f));
+            Assert.That(currencies.GetCurrency("gold").Balance, Is.EqualTo(6f));
+            Assert.That(foreignCurrencies.GetCurrency("gold").Balance, Is.EqualTo(10f));
         }
 
         [Test]
@@ -435,15 +438,13 @@ namespace Core.Tests.EditMode
         {
             var saves = new MemorySaveService();
             saves.Seed("save.gold", 10f);
-            using var currencies = new CurrenciesController(saves);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(saves, bus);
             var gold = currencies.GetCurrency("gold");
             var nestedRejected = false;
             var directRejected = false;
-            using var subscription = gold.ValueRx.Subscribe(value =>
+            using var subscription = bus.Subscribe<CurrencyBalanceChanged>(_ =>
             {
-                if (value == 10f)
-                    return;
-
                 try { saves.TryStage(_ => true); }
                 catch (InvalidOperationException) { nestedRejected = true; }
                 try { gold.TrySpend(1f); }
@@ -460,7 +461,7 @@ namespace Core.Tests.EditMode
 
             Assert.That(nestedRejected, Is.True);
             Assert.That(directRejected, Is.True);
-            Assert.That(gold.ValueRx.Value, Is.EqualTo(7f));
+            Assert.That(gold.Balance, Is.EqualTo(7f));
             Assert.That(saves.Writes, Is.EqualTo(new[] { ("save.gold", (object)7f) }));
             subscription.Dispose();
 
@@ -474,10 +475,11 @@ namespace Core.Tests.EditMode
         {
             var saves = new MemorySaveService();
             saves.Seed("save.gold", 10f);
-            using var currencies = new CurrenciesController(saves);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(saves, bus);
             var gold = currencies.GetCurrency("gold");
             var observed = new List<float>();
-            using var subscription = gold.ValueRx.Subscribe(observed.Add);
+            using var subscription = bus.Subscribe<CurrencyBalanceChanged>(change => observed.Add(change.Balance));
 
             Assert.That(saves.TryStage(token =>
             {
@@ -490,7 +492,7 @@ namespace Core.Tests.EditMode
             Assert.That(saves.Exists("reward"), Is.False);
             Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(10f));
             Assert.That(saves.Writes, Is.Empty);
-            Assert.That(observed, Is.EqualTo(new[] { 10f }));
+            Assert.That(observed, Is.Empty);
             Assert.That(saves.TryStage(token =>
             {
                 Assert.Throws<ObjectDisposedException>(() => currencies.TrySpend("gold", 1f, token));
@@ -510,11 +512,16 @@ namespace Core.Tests.EditMode
                 var saves = new MemorySaveService();
                 saves.Seed("save.gold", 10f);
                 saves.Seed("save.gems", 8f);
-                using var currencies = new CurrenciesController(saves);
+                using var bus = new EventBus();
+                using var currencies = new CurrenciesController(saves, bus);
                 var gold = currencies.GetCurrency("gold");
                 var gems = currencies.GetCurrency("gems");
                 var observed = new List<(float Gold, float Gems)>();
-                using var subscription = gold.ValueRx.Subscribe(value => observed.Add((value, gems.ValueRx.Value)));
+                using var subscription = bus.Subscribe<CurrencyBalanceChanged>(change =>
+                {
+                    if (change.CurrencyId == "gold")
+                        observed.Add((change.Balance, gems.Balance));
+                });
                 var failedParticipantNotifications = 0;
 
                 Assert.That(saves.TryStage(token =>
@@ -532,8 +539,9 @@ namespace Core.Tests.EditMode
                 Assert.That(saves.Get<int>("stored"), Is.EqualTo(1));
                 Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(7f));
                 Assert.That(saves.Get<float>("save.gems"), Is.EqualTo(6f));
+                Assert.That(gold.Balance, Is.EqualTo(7f));
                 Assert.That(failedParticipantNotifications, Is.Zero);
-                Assert.That(observed, Is.EqualTo(new[] { (10f, 8f), (7f, 6f) }));
+                Assert.That(observed, Is.EqualTo(new[] { (7f, 6f) }));
                 Assert.That(logger.Errors, Has.Count.EqualTo(1));
                 Assert.That(logger.Errors[0], Does.Contain("an in-memory update failed"));
             }

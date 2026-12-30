@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Core.Events.Interfaces;
 using Core.ModifierSystem.Interfaces;
 using Core.Utilities.Tools.Logger;
 
@@ -10,17 +11,15 @@ namespace Core.ModifierSystem
         private readonly Dictionary<string, ModifierController<TStat>> _modifierControllers;
         private readonly StatModifierCalculator<TStat> _calculator;
 
-        private event Action<StatModifierChanged<TStat>> Changed;
+        private readonly IEventBus _eventBus;
 
-        public ModifierSystem(Func<TStat, bool> isPercentStat)
+        /// <summary>Создаёт систему модификаторов, публикующую изменения в общей шине.</summary>
+        public ModifierSystem(Func<TStat, bool> isPercentStat, IEventBus eventBus)
         {
+            _eventBus = eventBus;
             _modifierControllers = new Dictionary<string, ModifierController<TStat>>();
             _calculator = new StatModifierCalculator<TStat>(isPercentStat);
         }
-
-        /// <inheritdoc />
-        public IDisposable SubscribeChanged(Action<StatModifierChanged<TStat>> handler) =>
-            new ChangeSubscription(this, handler ?? throw new ArgumentNullException(nameof(handler)));
 
         public ModifierHandle AddModifier(string entityId, IStatModifierModel<TStat> modifier)
         {
@@ -185,37 +184,12 @@ namespace Core.ModifierSystem
 
         private void PublishChanged(string entityId, IStatModifierModel<TStat> modifier, ModifierChangeType changeType)
         {
-            Changed?.Invoke(new StatModifierChanged<TStat>(
+            _eventBus.Publish(new StatModifierChanged<TStat>(
                 entityId,
                 modifier.Id,
                 modifier.Stat,
                 modifier.Source,
                 changeType));
-        }
-
-        private sealed class ChangeSubscription : IDisposable
-        {
-            private ModifierSystem<TStat> _owner;
-            private Action<StatModifierChanged<TStat>> _handler;
-
-            public ChangeSubscription(ModifierSystem<TStat> owner, Action<StatModifierChanged<TStat>> handler)
-            {
-                _owner = owner;
-                _handler = handler;
-                _owner.Changed += Notify;
-            }
-
-            private void Notify(StatModifierChanged<TStat> change) => _handler?.Invoke(change);
-
-            public void Dispose()
-            {
-                if (_owner == null)
-                    return;
-
-                _handler = null;
-                _owner.Changed -= Notify;
-                _owner = null;
-            }
         }
 
         private static bool ValidateEntityId(string entityId, string operation)

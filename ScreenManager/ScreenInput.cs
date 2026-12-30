@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using UniRx;
+using System.Threading;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UIElements;
@@ -37,7 +37,7 @@ namespace Core.ScreenManager
                 ApplyToSceneRoots(true);
             }
 
-            return Disposable.Create(Release);
+            return new Registration(Release);
         }
 
         public IDisposable RegisterRoot(VisualElement root)
@@ -56,7 +56,7 @@ namespace Core.ScreenManager
                 registration.Block();
             }
 
-            return Disposable.Create(() =>
+            return new Registration(() =>
             {
                 if (_roots.Remove(root))
                 {
@@ -135,6 +135,15 @@ namespace Core.ScreenManager
             {
                 focused.Blur();
             }
+        }
+
+        private sealed class Registration : IDisposable
+        {
+            private Action _release;
+
+            public Registration(Action release) => _release = release;
+
+            public void Dispose() => Interlocked.Exchange(ref _release, null)?.Invoke();
         }
 
         private sealed class SceneInputRoot

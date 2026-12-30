@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Core.EffectSystem.Interfaces;
+using Core.Events.Interfaces;
 using Core.Utilities.Tools.Logger;
 
 namespace Core.EffectSystem
@@ -10,10 +11,12 @@ namespace Core.EffectSystem
     {
         private readonly Dictionary<Guid, Dictionary<string, EffectState>> _effectsByTarget;
 
-        public event Action<Guid> EffectsChanged;
+        private readonly IEventBus _eventBus;
 
-        public EffectSystem()
+        /// <summary>Создаёт систему эффектов, публикующую изменения в общей шине.</summary>
+        public EffectSystem(IEventBus eventBus)
         {
+            _eventBus = eventBus;
             _effectsByTarget = new Dictionary<Guid, Dictionary<string, EffectState>>();
         }
 
@@ -33,8 +36,11 @@ namespace Core.EffectSystem
 
             if (effects.TryGetValue(effectId, out var state))
             {
-                state.Reapply(addedStacks, duration, maxStacks);
-                EffectsChanged?.Invoke(targetId);
+                if (state.Reapply(addedStacks, duration, maxStacks))
+                {
+                    PublishChanged(targetId);
+                }
+
                 return state;
             }
 
@@ -45,7 +51,7 @@ namespace Core.EffectSystem
                 duration);
 
             effects.Add(effectId, state);
-            EffectsChanged?.Invoke(targetId);
+            PublishChanged(targetId);
             return state;
         }
 
@@ -95,7 +101,7 @@ namespace Core.EffectSystem
 
             if (advanced)
             {
-                EffectsChanged?.Invoke(targetId);
+                PublishChanged(targetId);
             }
             return expiredEffectIds.Count;
         }
@@ -115,7 +121,7 @@ namespace Core.EffectSystem
                 _effectsByTarget.Remove(targetId);
             }
 
-            EffectsChanged?.Invoke(targetId);
+            PublishChanged(targetId);
             return true;
         }
 
@@ -128,9 +134,11 @@ namespace Core.EffectSystem
 
             var removedCount = effects.Count;
             _effectsByTarget.Remove(targetId);
-            EffectsChanged?.Invoke(targetId);
+            PublishChanged(targetId);
             return removedCount;
         }
+
+        private void PublishChanged(Guid targetId) => _eventBus.Publish(new EffectsChanged(targetId));
 
         private Dictionary<string, EffectState> GetOrCreateEffects(Guid targetId)
         {

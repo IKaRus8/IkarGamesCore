@@ -5,7 +5,7 @@
         "Core.Domain",
         "Core.Saves.Api",
         "Core.Saves.Json",
-        "UniRx",
+        "UniTask",
         "Zenject"
     ],
     "includePlatforms": [],

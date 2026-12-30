@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Core.Currencies;
+using Core.Events;
 using Core.Inventory;
 using Core.Saves;
 using NUnit.Framework;
@@ -15,41 +16,50 @@ namespace Core.Tests.EditMode
     public sealed class EconomyStorageTests
     {
         [Test]
-        public void CurrencyModelsReuseTheSavedBalanceAndWriteOnlyWhileSubscribed()
+        public void CurrencyModelsReuseSavedBalancesAndWriteWithoutSubscribers()
         {
             var saves = new MemorySaveService();
             saves.Seed("save.gold", 5f);
             saves.Seed("save.gems", 11f);
-            var currencies = new CurrenciesController(saves);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(saves, bus);
             var gold = currencies.GetCurrency("gold");
-            try
-            {
-                Assert.That(currencies.GetCurrency("gold"), Is.SameAs(gold));
-                Assert.That(gold.ValueRx.Value, Is.EqualTo(5f));
-                Assert.That(saves.Writes, Is.Empty);
+            Assert.That(currencies.GetCurrency("gold"), Is.SameAs(gold));
+            Assert.That(gold.Balance, Is.EqualTo(5f));
+            Assert.That(saves.Writes, Is.Empty);
 
-                Assert.That(currencies.TryAddCurrency("gold", 2f), Is.True);
+            Assert.That(currencies.TryAddCurrency("gold", 2f), Is.True);
 
-                Assert.That(gold.ValueRx.Value, Is.EqualTo(7f));
-                Assert.That(currencies.IsEnough("gold", 7f), Is.True);
-                Assert.That(saves.Writes.Single(), Is.EqualTo(("save.gold", (object)7f)));
+            Assert.That(gold.Balance, Is.EqualTo(7f));
+            Assert.That(currencies.IsEnough("gold", 7f), Is.True);
+            Assert.That(saves.Writes.Single(), Is.EqualTo(("save.gold", (object)7f)));
 
-                currencies.RemoveCurrency("gold", 9f);
+            currencies.RemoveCurrency("gold", 9f);
 
-                Assert.That(gold.ValueRx.Value, Is.Zero);
-                Assert.That(saves.Writes[1], Is.EqualTo(("save.gold", (object)0f)));
-                Assert.That(currencies.GetCurrency("gems").ValueRx.Value, Is.EqualTo(11f));
-                Assert.That(saves.Writes.Count, Is.EqualTo(2));
-            }
-            finally
-            {
-                currencies.Dispose();
-            }
-
-            Assert.That(gold.TryAdd(1f), Is.True);
-
-            Assert.That(gold.ValueRx.Value, Is.EqualTo(1f));
+            Assert.That(gold.Balance, Is.Zero);
+            Assert.That(saves.Writes[1], Is.EqualTo(("save.gold", (object)0f)));
             Assert.That(saves.Writes.Count, Is.EqualTo(2));
+
+            var gems = currencies.GetCurrency("gems");
+            Assert.That(gems.Balance, Is.EqualTo(11f));
+            currencies.Dispose();
+
+            var notifications = 0;
+            using var subscription = bus.Subscribe<CurrencyBalanceChanged>(_ => notifications++);
+            saves.OnRead = key => Assert.Fail($"Unexpected save read: '{key}'.");
+            Assert.Throws<ObjectDisposedException>(() => gems.TrySpend(1f));
+            Assert.Throws<ObjectDisposedException>(() => gems.TryAdd(1f));
+            Assert.Throws<ObjectDisposedException>(() => currencies.GetCurrency("gems"));
+            Assert.Throws<ObjectDisposedException>(() => currencies.GetCurrency("cold"));
+            Assert.Throws<ObjectDisposedException>(() => currencies.TryAddCurrency("gems", 1f));
+            Assert.Throws<ObjectDisposedException>(() => currencies.RemoveCurrency("gems", 1f));
+            Assert.Throws<ObjectDisposedException>(() => currencies.IsEnough("gems", 1f));
+            saves.OnRead = null;
+
+            Assert.That(gems.Balance, Is.EqualTo(11f));
+            Assert.That(saves.Get<float>("save.gems"), Is.EqualTo(11f));
+            Assert.That(saves.Writes.Count, Is.EqualTo(2));
+            Assert.That(notifications, Is.Zero);
         }
 
         [Test]
@@ -59,7 +69,8 @@ namespace Core.Tests.EditMode
             {
                 OnRead = key => Assert.Fail($"Unexpected save read: '{key}'.")
             };
-            using var currencies = new CurrenciesController(saves);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(saves, bus);
             const string id = "inventory";
             TestDelegate[] operations =
             {

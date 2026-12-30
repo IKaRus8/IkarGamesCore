@@ -8,6 +8,10 @@
 
 [Генератор](New-IntegrationProject.ps1) создаёт два независимых проекта вне импортируемых ассетов Core. По умолчанию он подключает текущий checkout по `file:`. Для другого локального пакета укажите `$core = @{ CorePath = 'D:\Work\CoreCandidate' }`. Для воспроизведения опубликованной базы v2 укажите `$core = @{ CoreGitRevision = '735ad18655499e67014bf8aa2067f405855ab6f5' }`. Код передаёт выбранный параметр обоим проектам. Для Git-варианта нужен Git в `PATH` и доступ к репозиторию пакета. Unity разрешает зависимости через OpenUPM и реестр Unity.
 
+Пример запуска из Codex на Windows использует пользовательскую обёртку. Запустите PowerShell с загруженным профилем и доступом к списку процессов Windows и их командным строкам. Выберите редактор версии проекта. Для каждого запуска редактора получите отдельный допуск через `run`. Передавайте один и тот же абсолютный путь в `--project` и `-projectPath`. Если запуск ждёт допуска, проверяйте его через `& "$HOME/.codex/tools/unity-editor-gate/unity-editor-gate.ps1" status`.
+
+Для запуска вне Codex используйте принятый в своей среде способ запуска Unity с теми же аргументами редактора. Генератор и скрипт проверки отчётов запускаются отдельно и работают без Codex.
+
 ```powershell
 $ErrorActionPreference = 'Stop'
 $unity = 'C:\Program Files\Unity\Hub\Editor\6000.7.1f1\Editor\Unity.exe'
@@ -18,39 +22,33 @@ $plugins = @{
 $integration = '.\Documentation~\Integration~'
 $newProject = Join-Path $integration 'New-IntegrationProject.ps1'
 $verify = Join-Path $integration 'Test-Integration.ps1'
-$economyCases = Join-Path $integration 'economy-editmode.txt'
 $core = @{}
-$expectedCases = $null
+$caseOptions = @{}
 $runId = [Guid]::NewGuid().ToString('N')
-$withTests = Join-Path $env:TEMP "IkarGamesCore-tests-$runId"
-$player = Join-Path $env:TEMP "IkarGamesCore-player-$runId"
+$withTests = [IO.Path]::GetFullPath((Join-Path $env:TEMP "IkarGamesCore-tests-$runId"))
+$player = [IO.Path]::GetFullPath((Join-Path $env:TEMP "IkarGamesCore-player-$runId"))
 
 & $newProject -ProjectPath $withTests @plugins @core -WithTestables
 & $newProject -ProjectPath $player @plugins @core
 
 foreach ($project in @($withTests, $player)) {
-    & $unity -batchmode -nographics -buildTarget Win64 -projectPath $project -quit `
+    & "$HOME/.codex/tools/unity-editor-gate/unity-editor-gate.ps1" run --project $project '--' $unity -projectPath $project -batchmode -nographics -buildTarget Win64 -quit `
         -executeMethod CoreIntegrationChecks.VerifyImport -logFile "$project\import.log" |
         Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Ошибка импорта: $project" }
     & $verify -ProjectPath $project
 }
 
-& $unity -batchmode -nographics -buildTarget Win64 -projectPath $withTests -runTests `
+$project = $withTests
+& "$HOME/.codex/tools/unity-editor-gate/unity-editor-gate.ps1" run --project $project '--' $unity -projectPath $project -batchmode -nographics -buildTarget Win64 -runTests `
     -testPlatform EditMode -assemblyNames Core.Tests.EditMode `
-    -testResults "$withTests\editmode.xml" -logFile "$withTests\editmode.log" |
+    -testResults "$project\editmode.xml" -logFile "$project\editmode.log" |
     Out-Host
-if ($LASTEXITCODE -ne 0) { throw "Ошибка Edit Mode: $withTests" }
-if ($core.Count -eq 0 -and (Test-Path -LiteralPath $economyCases -PathType Leaf)) {
-    $expectedCases = $economyCases
-}
-if ($expectedCases -and !$core.ContainsKey('CoreGitRevision')) {
-    & $verify -TestResults "$withTests\editmode.xml" -ExpectedCases $expectedCases
-} else {
-    & $verify -TestResults "$withTests\editmode.xml"
-}
+if ($LASTEXITCODE -ne 0) { throw "Ошибка Edit Mode: $project" }
+& $verify -TestResults "$project\editmode.xml" @caseOptions
 
-& $unity -batchmode -nographics -buildTarget Win64 -projectPath $player -quit `
+$project = $player
+& "$HOME/.codex/tools/unity-editor-gate/unity-editor-gate.ps1" run --project $project '--' $unity -projectPath $project -batchmode -nographics -buildTarget Win64 -quit `
     -executeMethod CoreIntegrationChecks.BuildPlayer -logFile "$player\player.log" |
     Out-Host
 if ($LASTEXITCODE -ne 0) { throw "Ошибка сборки Player: $player" }
@@ -60,20 +58,20 @@ if ($LASTEXITCODE -ne 0) { throw "Ошибка сборки Player: $player" }
 
 Сохраните `editmode.xml` и `editmode.log`. Режим `-TestResults` сравнивает регистрозависимые полные имена в XML, включая параметры `[TestCase]`. Все ожидаемые случаи должны завершиться со статусом `Passed`. Пропущенные, лишние и повторные имена приводят к ошибке.
 
-- Для текущего checkout оставьте `$core = @{}`. Пример проверит [85 исходных имён v2](v2-expected-editmode.txt) и все имена из [дополнительного списка текущей ветки](economy-editmode.txt).
-- Для опубликованного v2.0.0 задайте `CoreGitRevision` с SHA из инструкции выше. Для этой ревизии пример передаёт только `-TestResults` и проверяет **85 исходных случаев**.
+- Для текущего checkout оставьте `$core = @{}` и `$caseOptions = @{}`. По умолчанию скрипт сверяет все имена из [текущего списка Edit Mode](current-editmode.txt).
+- Для опубликованного `v2.0.0` задайте `CoreGitRevision` с SHA из инструкции выше и `$caseOptions = @{ ExpectedCases = (Join-Path $integration 'v2-expected-editmode.txt') }`. [Архивный список v2](v2-expected-editmode.txt) содержит 85 случаев.
 
-Для повторной проверки готового XML выберите команду, соответствующую ревизии отчёта.
+Для повторной проверки готового XML выберите команду по ревизии отчёта.
 
 ```powershell
-# Текущий checkout, 85 исходных случаев и дополнительные из списка
-& $verify -TestResults "$withTests\editmode.xml" -ExpectedCases $economyCases
-
-# Опубликованный v2.0.0, 85 случаев
+# Текущий checkout, полный список Edit Mode
 & $verify -TestResults "$withTests\editmode.xml"
+
+# Опубликованный v2.0.0, 85 архивных случаев
+& $verify -TestResults "$withTests\editmode.xml" -ExpectedCases (Join-Path $integration 'v2-expected-editmode.txt')
 ```
 
-При проверке произвольного пакета через `-CorePath` задайте `$expectedCases = 'D:\Work\CoreCandidate\extra-editmode.txt'` или передайте этот путь напрямую в `-ExpectedCases`. Файл дополняет 85 имён v2 и содержит по одному новому полному имени NUnit на строку. Если кандидат меняет или убирает исходные случаи, сверяйте его XML с [матрицей сохранённых и заменённых сценариев](#исходное-покрытие-edit-mode).
+Для другого кандидата, в том числе подключённого через `-CorePath`, укажите его полный список в `$caseOptions = @{ ExpectedCases = 'D:\Work\CoreCandidate\expected-editmode.txt' }` или передайте путь напрямую в `-ExpectedCases`. Явно переданный файл целиком заменяет список по умолчанию. Укажите по одному полному имени NUnit на строку. Для сопоставления сценариев используйте [матрицу исходного покрытия](#исходное-покрытие-edit-mode).
 
 `BuildPlayer` собирает контент Addressables и Windows Player. Результат сборки записывается в `Artifacts/player-build.txt`, исполняемый файл находится в `Artifacts/Player/CoreIntegration.exe`. Сохраните `player.log` и отчёт сборки.
 
@@ -118,22 +116,22 @@ if ($LASTEXITCODE -ne 0) { throw "Ошибка сборки Player: $player" }
 | --- | ---: | --- |
 | [AssemblyBoundaryTests](../../Tests/EditMode/AssemblyBoundaryTests.cs) | 1 | C06 сохраняет независимость `Core.Domain` от Unity и `Core`, включая новый контракт шины. C10 дополнительно проверяет снятие ссылок в манифесте и asmdef. |
 | [BuyButtonTests](../../Tests/EditMode/BuyButtonTests.cs) | 1 | C09 переносит проверку маппинга и запасного ID иконки в потребителя, которому принадлежат цены и иконки. В примере UI Toolkit проверить результат покупки целиком, включая причину и `TransactionId`, одно действие на клик после повторной привязки и доступность повторной попытки после ошибки или отмены. C10 удаляет зависимости TMP из тестовой сборки. |
-| [CurrencyObservationTests](../../Tests/EditMode/CurrencyObservationTests.cs) | 1 | C06 заменяет `ValueRx` на явное чтение текущего баланса и подписку на будущие изменения. Нулевое изменение и освобождённая подписка не уведомляют представление. Обработчик видит новый баланс и значение, уже переданное в буфер сохранения. Чужие ID и контексты фильтруются. |
+| [CurrencyObservationTests](../../Tests/EditMode/CurrencyObservationTests.cs) | 1 | C06 заменяет `ValueRx` на явное чтение текущего баланса и подписку на будущие изменения. Нулевое изменение и освобождённая подписка не уведомляют представление. Обработчик видит новый баланс и значение, уже переданное в буфер сохранения. Изменение другой валюты фильтруется по `CurrencyId`. |
 | [CustomEconomyTests](../../Tests/EditMode/CustomEconomyTests.cs) | 12 | Сохранить покупку и восстановление балансов, предметов и отложенных наград, все отказы формата и типов, группировку цены по типу и ID, снимки отложенной и немедленной выдачи. В C06 утверждения о балансе используют явное чтение вместо `ValueRx`. |
 | [EconomyStorageTests](../../Tests/EditMode/EconomyStorageTests.cs) | 9 | C06 заменяет один случай старой подписки сохранения проверкой кэширования модели, чтения сохранённого значения и записи при изменении через владельца даже без внешних подписчиков. Сохранить восемь случаев количества, конфликта типа и отказов инвентаря, отсутствующих ID и пустых ключей хранилища. |
 | [EffectTests](../../Tests/EditMode/EffectTests.cs) | 8 | Сохранить предел стеков, изоляцию цели, выбранное уменьшение длительности, удаление и пять вариантов неверных параметров. В семи случаях C06 меняет `EffectsChanged` на типизированную доставку, проверяет чтение обновлённого состояния и отсутствие событий при отказе. Случай удаления проверяет само состояние. |
 | [EventBusTests](../../Tests/EditMode/EventBusTests.cs) | 8 | C06 сохраняет доставку только будущих событий точного типа с изоляцией шин, поведение при досрочной отписке и завершении владельца, отмену во время доставки, вложенный порядок, исключение обработчика, завершение шины и проверку аргументов. |
 | [InitializationAndLazyLoadingTests](../../Tests/EditMode/InitializationAndLazyLoadingTests.cs) | 6 | Четыре случая инициализации перенести на типизированное событие C06. Сохранить порядок фаз, прогресс `0, ⅓, ⅔, 1` и `0, 1` для пустого запуска, отдельно обязательную и необязательную ошибку. Сохранить два случая общего ленивого запроса, сброса, ошибки и повторной загрузки. |
-| [ModifierAndStatsTests](../../Tests/EditMode/ModifierAndStatsTests.cs) | 7 | Сохранить пять расчётных случаев. Два случая перевести в C06 с `SubscribeChanged` на сообщения шины. Сохранить изоляцию сущностей, снимок после удаления, отсутствие сообщения о дубле и независимое освобождение двух регистраций одного обработчика. |
+| [ModifierAndStatsTests](../../Tests/EditMode/ModifierAndStatsTests.cs) | 7 | Сохранить пять расчётных случаев. Два случая перевести в C06 с `SubscribeChanged` на сообщения шины. Сохранить отбор по `EntityId` и `Stat`, снимок после удаления, отсутствие сообщения о дубле и независимое освобождение двух регистраций одного обработчика. |
 | [ResourceAndNavigationTests](../../Tests/EditMode/ResourceAndNavigationTests.cs) | 10 | Сохранить пять случаев времени жизни, валидации загрузки и отмены запросов пула, а также отказ открытия без контейнера или при отмене. В C07/C08 сохранить четыре сценария на новом UI Toolkit. Проверить две блокировки и `CloseAll`, включённость корней и снятие регистрации, единственный фон попапа и его снятие, восстановление фильтров вложенных и поздних регистраций. Проверять состояние и поведение UI Toolkit взамен утверждений о `Canvas`, `Image` и `GraphicRaycaster`. |
 | [ResourceLoadServiceTests](../../Tests/EditMode/ResourceLoadServiceTests.cs) | 3 | Сохранить для C08/C10 совместное использование Addressables-загрузки, освобождение после ухода последнего владельца, отдельную отмену ожиданий и повтор после отказа. В тестах используется управляемый провайдер Addressables. |
 | [SaveServiceTests](../../Tests/EditMode/SaveServiceTests.cs) | 10 | Сохранить для C07 DI-путь и конвертеры, чистый старт, запись при `Dispose`, отсрочку записи до завершения вложенных групп `StageBatch`, удаление, откат после повреждения или отсутствия файла, ручной повтор после ошибки и защиту нечитаемой или более новой версии. |
 | [UtilityTests](../../Tests/EditMode/UtilityTests.cs) | 9 | Сохранить восемь случаев JSON, структуры папок и перемешивания. C07 удаляет один тест `ObserveCollectionChanged` вместе с API. Для оставшегося потребителя проверять, что его список обновляется на каждое нужное изменение и перестаёт обновляться после освобождения владельца. |
 | **Всего** | **85** | Результаты новых сценариев фиксируются по мере реализации C06–C10. |
 
-## Что добавить к исходному покрытию
+## Проверки C06–C10
 
-- **C06.** Проверить одну шину у проектного и сценового потребителя с одним уведомлением на изменение, повторное открытие экрана без двойной подписки и изоляцию двух владельцев с одинаковыми ID. Добавить независимую от Unity проверку контракта домена.
-- **C07.** Файловые Edit Mode тесты проверяют явный `Flush` и `Dispose`. В Play Mode проверить интервал три секунды при `timeScale = 0`, штатный callback паузы, финальный `Flush`, автоматический повтор после сбоя и остановку фоновой работы после освобождения. Пройти сценарии через DI и `new SaveService(path)`. Проверить повторное освобождение блокировки при второй активной блокировке.
+- **C06.** [Тесты шины](../../Tests/EditMode/EventBusTests.cs) проверяют один экземпляр у проектного и сценового потребителей, подписку с обычным токеном и Unity `ILifetime`, досрочную отписку, вложенную публикацию и продолжение доставки после ошибки. [Тесты валюты](../../Tests/EditMode/CurrencyObservationTests.cs) проверяют чтение актуального баланса при повторном подключении, принятие изменения до уведомления, повторную выдачу того же кошелька, одно уведомление о прямом изменении и отбор по `CurrencyId`. [Тесты инициализатора](../../Tests/EditMode/InitializationAndLazyLoadingTests.cs) проверяют доставку прогресса в главном потоке Unity после завершения шага в рабочем потоке и отбор уведомлений по текущему `AttemptId` при повторной попытке. [Тесты эффектов](../../Tests/EditMode/EffectTests.cs) и [модификаторов](../../Tests/EditMode/ModifierAndStatsTests.cs) проверяют отбор по `TargetId` и по паре `EntityId` и `Stat` соответственно. Повторное открытие экрана проверяется также на стороне WordArena в WA-145.
+- **C07.** [SaveLifecycleTests](../../Tests/EditMode/SaveLifecycleTests.cs) входят в список Edit Mode и переключаются в Play Mode для проверки трёхсекундного интервала при `timeScale = 0`, повтора после сбоя, паузы через общий получатель и остановки автосохранения при `Dispose`. Покрыты DI и `new SaveService(path)`. Файловые тесты проверяют финальную запись и ошибку при завершении. [Тесты ввода](../../Tests/EditMode/ResourceAndNavigationTests.cs) проверяют вложенные блокировки и освобождение регистраций.
 - **C08.** Утверждения о слоях и состоянии элементов дополняются Play Mode сценарием с реальными кликами, клавиатурой и захватом указателя. Открыть через Addressables окно и два попапа, закрыть через `Back`, проверить фон и ввод только верхнего слоя. Проверить закрытие во время загрузки, смену контейнера, повторное открытие того же ID и отказ префаба без `UIDocument` до записи в историю.
 - **C09–C10.** Проверить UI Toolkit сценарий покупки по результату и повторным нажатиям. Отдельно подтвердить импорт и сборку чистого Player на сокращённом графе. Сборка Player и управляемый провайдер в исходных тестах оставляют отдельную проверку загрузки реального Addressables-ассета в запущенном Player.

@@ -2,6 +2,7 @@
     "name": "Core.Currencies",
     "rootNamespace": "",
     "references": [
+        "Core.Domain",
         "Core.Resources",
         "Core.Saves.Api"
     ],

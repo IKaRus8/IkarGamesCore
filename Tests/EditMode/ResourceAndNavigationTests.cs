@@ -297,19 +297,25 @@ namespace Core.Tests.EditMode
 
                 detachedRegistration.Dispose();
                 Assert.That(detached.enabledSelf, Is.True);
-                detached.SetEnabled(false);
+                using var reattached = screens.RegisterSceneInputRoot(detached);
+                Assert.That(detached.enabledSelf, Is.False);
+
+                detachedRegistration.Dispose();
+                first.Dispose();
                 first.Dispose();
                 Assert.That(enabled.enabledSelf, Is.False);
+                Assert.That(detached.enabledSelf, Is.False);
                 Assert.That(late.enabledSelf, Is.False);
 
                 second.Dispose();
                 Assert.That(enabled.enabledSelf, Is.True);
                 Assert.That(disabled.enabledSelf, Is.False);
-                Assert.That(detached.enabledSelf, Is.False);
+                Assert.That(detached.enabledSelf, Is.True);
                 Assert.That(late.enabledSelf, Is.True);
 
-                detached.SetEnabled(true);
+                reattached.Dispose();
                 using var next = screens.AcquireInputBlock();
+                reattached.Dispose();
                 Assert.That(enabled.enabledSelf, Is.False);
                 Assert.That(detached.enabledSelf, Is.True);
             }

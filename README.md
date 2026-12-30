@@ -51,11 +51,11 @@ Define resource types as string constants in the consuming project. `IResourceMo
 
 The v2.0.0 Edit Mode example wires custom currency and inventory handlers into purchases and rewards and checks balances, items, and pending rewards after reopening the save file. Use `PurchaseCostHandlers.CheckFormat` to validate price rows and grouped totals during catalog loading. `IPurchaseService.Check` also checks whether the player can pay. [v2.0.0 economy tests](https://github.com/IKaRus8/IkarGamesCore/blob/v2.0.0/Tests/EditMode/CustomEconomyTests.cs)
 
-`BuyButton.Initialize` accepts an optional function that maps resource IDs to TMP sprite names. The button uses the resource ID as the default sprite name. Use `SubscribeChanged` on `IModifierSystem<TStat>` to observe changes and dispose the subscription with its owner.
+`BuyButton.Initialize` accepts an optional function that maps resource IDs to TMP sprite names. The button uses the resource ID as the default sprite name.
 
-## Upgrade from v2 to 3.0
+## Upgrade from v2 to v3
 
-The API and assembly layout below describe the current checkout. The published install example above is pinned to v2.0.0.
+The API and assembly layout below describe the current checkout on the way to `3.0.0`. Use the published `v2.0.0` pin above for projects that still use the v2 API.
 
 ### Assembly references
 
@@ -78,6 +78,72 @@ For Unity consumers, `Core.ScreenManager` references `Unity.Addressables` direct
 
 The separate tool and test assemblies are [FolderStructureGenerator](FolderStructureGenerator/FolderStructureGenerator.asmdef), [FolderStructureGenerator.Editor](FolderStructureGenerator/Editor/FolderStructureGenerator.Editor.asmdef), and [Core.Tests.EditMode](Tests/EditMode/Core.Tests.EditMode.asmdef).
 
+### Shared events and subscriber lifetime
+
+Install [CoreInstaller](CoreInstaller.cs) once in Zenject's `ProjectContext`. It includes [EventBusInstaller](Events/EventBusInstaller.cs), which binds one `IEventBus` instance so project and scene consumers share it. If you compose only selected Core modules, install `EventBusInstaller` once in `ProjectContext` as part of that composition. Drop the separate installation when using `CoreInstaller` and resolve the project binding from scenes. Zenject supplies required dependencies to the services it resolves. When creating services yourself, pass their required dependencies explicitly, including the shared bus for `ProjectInitializer`, `EffectSystem`, and `ModifierSystem<TStat>`.
+
+The [IEventBus contract](Domain/Events/Interfaces/IEventBus.cs) and [EventBus implementation](Domain/Events/EventBus.cs) live in `Core.Domain`. Plain C# code can use `Subscribe<T>(handler, cancellationToken)` and release the returned `IDisposable` early. Unity code adds the `Core.Events` and `Core.ResourceLoader` assembly references for the [ILifetime subscription overload](Events/EventBusExtensions.cs) and [ILifetime](ResourceLoader/Interfaces/ILifetime.cs). Use the subscriber's lifetime, such as a presenter's lifetime for one screen opening. End that lifetime when the screen closes. The returned subscription also supports early disposal.
+
+Replace v2 currency, initialization, effect, and modifier callbacks with these messages. Read current state explicitly each time a view attaches, including when a screen reopens. Remove `Skip(1)` from old reactive observers so the first actual change reaches the view. Keep commands and current-state reads on the owning service.
+
+Within the scope that shares the bus, use one source per domain key and one project initializer. Use a single `ICurrenciesController` for the project. It returns the same wallet when queried again for a currency ID. Messages carry only the keys below and immutable change data. Subscribers obtain the source through the project's composition and read its current state through its API.
+
+| Message | Filter and read |
+| --- | --- |
+| [CurrencyBalanceChanged](Domain/Currencies/CurrencyBalanceChanged.cs) | Match `CurrencyId` to the wallet's `Id`. Read `ICurrency.Balance`. |
+| [InitializationProgressChanged](Initialization/InitializationProgressChanged.cs) | Match `AttemptId` to the initializer's current `AttemptId`. Read `IProjectInitializer.Progress`. |
+| [EffectsChanged](Domain/EffectSystem/EffectsChanged.cs) | Match `TargetId` to the observed target. Read `IEffectSystem.GetEffects(targetId)`. |
+| [StatModifierChanged<TStat>](Domain/ModifierSystem/StatModifierChanged.cs) | Match both `EntityId` and `Stat` to the observed entity and stat. Read or recalculate through the system's API. |
+
+For example, a presenter can call `ObserveBalance` with the shared controller and a fresh lifetime on each screen opening. `ObserveProgress` uses the initializer and the subscriber's lifetime. Add direct references to `Core.Domain`, `Core.Events`, `Core.ResourceLoader`, `Core.Currencies`, and `Core.Initialization`.
+
+```csharp
+using System;
+using Core.Currencies;
+using Core.Currencies.Interfaces;
+using Core.Events;
+using Core.Events.Interfaces;
+using Core.Initialization;
+using Core.Initialization.Interfaces;
+using Core.ResourceLoader.Interfaces;
+
+public static class CoreObservation
+{
+    public static IDisposable ObserveBalance(
+        IEventBus bus, ILifetime lifetime, ICurrenciesController currencies, string currencyId, Action<float> render)
+    {
+        var wallet = currencies.GetCurrency(currencyId);
+        var subscription = bus.Subscribe<CurrencyBalanceChanged>(change =>
+        {
+            if (change.CurrencyId == wallet.Id)
+                render(wallet.Balance);
+        }, lifetime);
+
+        render(wallet.Balance);
+        return subscription;
+    }
+
+    public static IDisposable ObserveProgress(
+        IEventBus bus, ILifetime lifetime, IProjectInitializer initializer, Action<float> render)
+    {
+        var subscription = bus.Subscribe<InitializationProgressChanged>(change =>
+        {
+            if (change.AttemptId == initializer.AttemptId)
+                render(initializer.Progress);
+        }, lifetime);
+
+        render(initializer.Progress);
+        return subscription;
+    }
+}
+```
+
+Publish, subscribe, and dispose the bus on the same thread. The bus delivers future messages of the exact type synchronously in registration order. Each publication takes its own snapshot of subscriptions, including a nested publication. A subscription ended during delivery is skipped if its turn has yet to come. Handler exceptions are logged and delivery continues. A handler can trigger another update before later handlers run, so read the owner for the latest state even when the message carries a snapshot.
+
+Wallets stage their save value and update their balance before publishing. Purchases accept their staged changes before notification, and their results remain accepted if a subscriber fails. Progress and balances emit only actual changes. For a new initializer, the initial zero comes from `Progress`, followed by a notification for one when there are no steps. A three-step attempt reports one third, two thirds, and one after the initial zero. Replace the old observation APIs at their call sites. The change requires no event-data migration.
+
+[ProjectInitializer](Initialization/ProjectInitializer.cs) starts steps, updates `Progress`, and publishes `InitializationProgressChanged` on the Unity main thread, even when a step completes on a worker thread. Once a new attempt starts, late completions from the previous attempt cannot change `Progress` or publish further progress messages. If an earlier message is already being delivered when a subscriber starts a new attempt, subscribers can ignore it by checking the current `AttemptId`, as shown above. How a retry handles steps still running from the previous attempt is tracked under [C16](Documentation~/PLAN.md#p2--доработка-контрактов-и-удобства).
+
 ### Currency operations
 
 Replace `ICurrency.Add(amount)` with `TryAdd(amount)` and `ICurrenciesController.AddCurrency(id, amount)` with `TryAddCurrency(id, amount)`. Return the result from a currency reward handler so a rejected credit remains pending. Use `TrySpend(amount)` on an `ICurrency` to debit the full amount or leave the balance unchanged. `Remove(amount)` and `RemoveCurrency(id, amount)` clamp an overdraw to the available balance. Direct credits and spends accept zero without changing the balance. [Currency contract](Domain/Currencies/Interfaces/ICurrency.cs) · [Controller contract](Domain/Currencies/Interfaces/ICurrenciesController.cs)
@@ -86,6 +152,8 @@ Replace `ICurrency.Add(amount)` with `TryAdd(amount)` and `ICurrenciesController
 public bool TryApplyReward(IResourceModel reward) =>
     _currencies.TryAddCurrency(reward.Id, reward.Amount);
 ```
+
+After `CurrenciesController.Dispose`, obtaining a wallet or applying a change that would give an issued wallet a different balance throws `ObjectDisposedException` before persistence or notification. An issued wallet's last accepted `Balance` remains readable. [Controller implementation](Domain/Currencies/CurrenciesController.cs)
 
 ### Purchase sources
 
@@ -141,6 +209,12 @@ Bind purchases, currency and inventory owners, and rewards to the same `ISaveSer
 Implement `Get<T>(string key, T defaultValue = default, bool includePreparedChanges = true)`. Reads use the prepared values by default. Pass `includePreparedChanges: false` to read the latest accepted value, including writes waiting for `Flush`. The currency controller uses this read when opening a wallet so its cache starts from an accepted balance. [Save reads](Domain/Saves/Interfaces/ISaveService.cs) · [Wallet loading](Domain/Currencies/CurrenciesController.cs)
 
 Implement `TryStage(Func<ISaveTransaction, bool>)` and expose `IsPreparingChanges` for both preparation and delivery. `SaveTransaction` can coordinate callbacks in a custom store. Supply an isolation function that runs the callback synchronously once, makes staged values visible to reads, and accepts its writes only on `true`. Preserve earlier pending values after a refusal or exception. Stage by unique key, update accepted in-memory state before notifying consumers, and copy mutable values before modification. Defer `Flush` during the transaction, reject deletes and nested transactions, and retain accepted writes for retry when persistence fails. [Save contract](Domain/Saves/Interfaces/ISaveService.cs) · [Transaction helper](Domain/Saves/Interfaces/SaveTransaction.cs)
+
+### Unity autosave and shutdown
+
+[SaveService](Saves/SaveService.cs) starts autosave when created in Play Mode, whether Zenject resolves it or the project creates it with `new SaveService(path)`. It waits three seconds of real time between attempts, including when `Time.timeScale` is zero. The shared Unity [pause receiver](Saves/SaveApplicationPauseReceiver.cs) tries to flush each active service on `OnApplicationPause(true)`. Resume leaves the normal autosave schedule in place. A failed periodic or pause write is logged by the service, with pending changes available for retry on the next interval.
+
+The project container disposes the service registered through `CoreInstaller` or `SavesInstaller`. Dispose a directly created service when its owner ends. The first `Dispose` unregisters it from the pause receiver, cancels autosave, and calls `Flush`. This final write can throw. To retry a failed final write on the same instance, call `Flush` explicitly. Further `Dispose` calls have no effect. Edit Mode code can call `Flush` or `Dispose` explicitly to write the file.
 
 ### Existing saves and JSON converters
 

@@ -1,3 +1,4 @@
+using Core.Events;
 using Core.ResourceLoader;
 using Core.Rewards;
 using Core.Saves;
@@ -10,6 +11,7 @@ namespace Core
     {
         public override void InstallBindings()
         {
+            EventBusInstaller.Install(Container);
             ResourceLoaderInstaller.Install(Container);
             SavesInstaller.Install(Container);
             Currencies.CurrenciesInstaller.Install(Container);

@@ -6,14 +6,11 @@ namespace Core.ModifierSystem.Interfaces
     /// <summary>
     /// Хранит модификаторы характеристик сущностей и рассчитывает итоговые значения.
     /// </summary>
+    /// <remarks>
+    /// Изменения публикуются как <see cref="StatModifierChanged{TStat}"/> с идентификатором сущности и характеристикой.
+    /// </remarks>
     public interface IModifierSystem<TStat> where TStat : struct, Enum
     {
-        /// <summary>
-        /// Синхронно сообщает о последующих изменениях модификаторов сущностей.
-        /// </summary>
-        /// <returns>Подписка, освобождение которой прекращает уведомления.</returns>
-        IDisposable SubscribeChanged(Action<StatModifierChanged<TStat>> handler);
-
         /// <summary>
         /// Добавляет модификатор к сущности.
         /// </summary>

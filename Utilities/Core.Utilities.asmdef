@@ -3,11 +3,9 @@
     "rootNamespace": "",
     "references": [
         "Core.Domain",
-        "UniRx",
         "UniTask",
         "Unity.TextMeshPro",
-        "UnityEngine.UI",
-        "Zenject"
+        "UnityEngine.UI"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],
