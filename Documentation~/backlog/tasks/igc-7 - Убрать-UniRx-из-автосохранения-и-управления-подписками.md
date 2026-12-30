@@ -1,16 +1,17 @@
 ---
 id: IGC-7
 title: Убрать UniRx из автосохранения и управления подписками
-status: In Progress
+status: Review
 assignee: []
 created_date: '2026-12-30T14:07:00Z'
-updated_date: '2026-12-30T18:56:00Z'
+updated_date: '2026-12-30T19:28:00Z'
 labels: []
 dependencies:
   - IGC-5
 references:
   - Saves/SaveService.cs
   - ScreenManager/ScreenInput.cs
+  - Saves/SaveApplicationPauseReceiver.cs
 documentation:
   - Documentation~/PLAN.md
 priority: medium
@@ -26,7 +27,7 @@ C07 · P1. Перевести SaveService на ожидание UniTask с от�
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 При timeScale = 0 запись выполняется раз в три секунды. OnApplicationPause(true) и завершение владельца вызывают Flush, false не запускает преждевременную запись.
-- [ ] #2 Проверены DI и прямое создание SaveService с путём. После сбоя запись повторяется, после Dispose фоновые операции прекращаются, нет дублирующего получателя паузы.
-- [ ] #3 Две вложенные блокировки снимаются независимо. Повторный Dispose безопасен, регистрации корней освобождаются. Тесты не требуют MainThreadDispatcher.
+- [x] #1 При timeScale = 0 запись выполняется раз в три секунды. OnApplicationPause(true) и завершение владельца вызывают Flush, false не запускает преждевременную запись.
+- [x] #2 Проверены DI и прямое создание SaveService с путём. После сбоя запись повторяется, после Dispose фоновые операции прекращаются, нет дублирующего получателя паузы.
+- [x] #3 Две вложенные блокировки снимаются независимо. Повторный Dispose безопасен, регистрации корней освобождаются. Тесты не требуют MainThreadDispatcher.
 <!-- AC:END -->
