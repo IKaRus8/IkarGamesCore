@@ -24,14 +24,15 @@ namespace Core.Currencies.Interfaces
         bool IsEnough(string id, float amount);
 
         /// <summary>
-        /// Возвращает модель валюты для чтения и изменения баланса и подписки на его изменения.
+        /// Возвращает экземпляр кошелька для чтения и изменения баланса. Его <see cref="ICurrency.OwnerId"/>
+        /// позволяет отбирать события <see cref="CurrencyBalanceChanged"/> этого кошелька.
         /// </summary>
         ICurrency GetCurrency(string id);
 
         /// <summary>
         /// Готовит списание с кошелька в активной операции его сохранения. Возвращает false
         /// при недостатке средств, некорректном количестве или повторном списании с этого кошелька.
-        /// Баланс меняется с уведомлением подписчиков после принятия операции.
+        /// События о балансах публикуются после принятия записей хранилища и обновления всех кошельков.
         /// </summary>
         bool TrySpend(string id, float amount, ISaveTransaction transaction);
     }

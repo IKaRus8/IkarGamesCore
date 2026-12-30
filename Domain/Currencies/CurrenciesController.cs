@@ -1,19 +1,29 @@
 using System;
 using System.Collections.Generic;
 using Core.Currencies.Interfaces;
+using Core.Events.Interfaces;
 using Core.Saves.Interfaces;
 
 namespace Core.Currencies
 {
+    /// <inheritdoc />
+    /// <remarks>
+    /// После освобождения контроллера обращение к кошелькам через него и попытки изменить
+    /// баланс ранее выданных кошельков завершаются <see cref="ObjectDisposedException"/>.
+    /// Последний принятый баланс выданного кошелька доступен для чтения.
+    /// </remarks>
     public class CurrenciesController : ICurrenciesController, IDisposable
     {
         private readonly ISaveService _saveService;
+        private readonly IEventBus _eventBus;
         private readonly Dictionary<string, Currency> _currencies = new();
         private bool _disposed;
 
-        public CurrenciesController(ISaveService saveService)
+        /// <summary>Создаёт контроллер кошельков для хранилища и общей шины событий.</summary>
+        public CurrenciesController(ISaveService saveService, IEventBus eventBus)
         {
             _saveService = saveService;
+            _eventBus = eventBus ?? throw new ArgumentNullException(nameof(eventBus));
         }
 
         /// <inheritdoc />
@@ -22,24 +32,26 @@ namespace Core.Currencies
         /// <inheritdoc />
         public bool TryAddCurrency(string id, float amount) => GetOrCreate(id).TryAdd(amount);
 
+        /// <inheritdoc />
         public void RemoveCurrency(string id, float amount) => GetOrCreate(id).Remove(amount);
 
+        /// <inheritdoc />
         public bool IsEnough(string id, float amount) => GetOrCreate(id).IsEnough(amount);
 
+        /// <inheritdoc />
         public ICurrency GetCurrency(string id) => GetOrCreate(id);
 
         /// <inheritdoc />
         public bool TrySpend(string id, float amount, ISaveTransaction transaction)
         {
-            if (_disposed)
-                throw new ObjectDisposedException(nameof(CurrenciesController));
+            ThrowIfDisposed();
 
             if (!_saveService.IsPreparingChanges || transaction?.IsActiveFor(_saveService) != true)
                 return false;
 
             var key = GetSaveKey(id);
             var wallet = _currencies.TryGetValue(id, out var cached) ? cached : ReadWallet(id, key);
-            var current = wallet.ValueRx.Value;
+            var current = wallet.Balance;
             if (!Currency.TryGetBalanceAfterSpend(current, amount, out var remaining))
                 return false;
             if (remaining.Equals(current))
@@ -64,7 +76,7 @@ namespace Core.Currencies
                 wallet.AcceptBalance(remaining);
             }
 
-            return transaction.TryStage(key, Stage, Accept, onError => wallet.NotifyAcceptedBalance(remaining, onError));
+            return transaction.TryStage(key, Stage, Accept, _ => wallet.PublishBalance(remaining));
         }
 
         private static string GetSaveKey(string id)
@@ -78,6 +90,8 @@ namespace Core.Currencies
 
         private Currency GetOrCreate(string id)
         {
+            ThrowIfDisposed();
+
             var key = GetSaveKey(id);
             if (_currencies.TryGetValue(id, out var currency))
                 return currency;
@@ -88,14 +102,22 @@ namespace Core.Currencies
         }
 
         private Currency ReadWallet(string id, string key) =>
-            new(id, _saveService.Get(key, 0f, includePreparedChanges: false), value =>
+            new(id, _eventBus, _saveService.Get(key, 0f, includePreparedChanges: false), value =>
             {
+                ThrowIfDisposed();
                 if (_saveService.IsPreparingChanges)
                     throw new InvalidOperationException("Cannot change a wallet directly during a save transaction.");
-                if (!_disposed)
-                    _saveService.Set(key, value);
+
+                _saveService.Set(key, value);
             });
 
+        private void ThrowIfDisposed()
+        {
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(CurrenciesController));
+        }
+
+        /// <summary>Закрывает доступ к кошелькам и прекращает изменения ранее выданных балансов.</summary>
         public void Dispose() => _disposed = true;
     }
 }

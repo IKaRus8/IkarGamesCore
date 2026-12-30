@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -6,7 +5,6 @@ using Core.FolderStructureGenerator;
 using Core.Utilities.Extensions;
 using Core.Utilities.Tools;
 using NUnit.Framework;
-using UniRx;
 using UnityEngine;
 using UnityEngine.TestTools;
 using Random = System.Random;
@@ -28,29 +26,6 @@ namespace Core.Tests.EditMode
             Assert.That(shuffled, Is.EquivalentTo(letters.ToCharArray()));
             Assert.That(shuffled, Is.EqualTo(repeated));
             Assert.That(source, Is.EqualTo(letters.ToCharArray()));
-        }
-
-        [Test]
-        public void CollectionNotificationsSeeEachMutationAndStopAfterUnsubscribe()
-        {
-            using var collection = new ReactiveCollection<string> { "first" };
-            var snapshots = new List<string[]>();
-            using var subscription = collection.ObserveCollectionChanged().Subscribe(items => snapshots.Add(items.ToArray()));
-
-            collection.Add("added");
-            collection[0] = "changed";
-            collection.Remove("added");
-            collection.Clear();
-            subscription.Dispose();
-            collection.Add("later");
-
-            Assert.That(snapshots, Is.EqualTo(new[]
-            {
-                new[] { "first", "added" },
-                new[] { "changed", "added" },
-                new[] { "changed" },
-                Array.Empty<string>(),
-            }));
         }
 
         [Test]

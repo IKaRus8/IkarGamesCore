@@ -4,15 +4,15 @@ using System.Collections.Generic;
 namespace Core.EffectSystem.Interfaces
 {
     /// <summary>
-    /// Stores active effects by target and owns their stacking and expiration rules.
+    /// Владеет действующими эффектами целей и правилами их накопления и истечения.
     /// </summary>
     public interface IEffectSystem
     {
-        /// <summary>Raised after active effects change for a target, including duration ticks.</summary>
-        event Action<Guid> EffectsChanged;
+        /// <summary>Идентификатор владельца для фильтрации уведомлений <see cref="EffectsChanged"/>.</summary>
+        Guid OwnerId { get; }
 
         /// <summary>
-        /// Applies a new effect or updates the existing effect with the same id on the target.
+        /// Применяет эффект или обновляет состояние эффекта с тем же идентификатором у цели.
         /// </summary>
         EffectState ApplyEffect(
             Guid targetId,
@@ -22,7 +22,7 @@ namespace Core.EffectSystem.Interfaces
             int maxStacks);
 
         /// <summary>
-        /// Returns a snapshot of the target's active effects.
+        /// Возвращает текущий список действующих эффектов цели.
         /// </summary>
         IReadOnlyCollection<EffectState> GetEffects(Guid targetId);
 
@@ -32,12 +32,12 @@ namespace Core.EffectSystem.Interfaces
         int AdvanceDurations(Guid targetId, Predicate<EffectState> shouldAdvance = null);
 
         /// <summary>
-        /// Removes one effect from the target.
+        /// Удаляет указанный эффект у цели.
         /// </summary>
         bool RemoveEffect(Guid targetId, string effectId);
 
         /// <summary>
-        /// Removes all active effects from the target.
+        /// Удаляет все действующие эффекты у цели.
         /// </summary>
         int RemoveAllEffects(Guid targetId);
     }

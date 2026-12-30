@@ -2,6 +2,7 @@
     "name": "Core.Events",
     "rootNamespace": "",
     "references": [
+        "Core.Domain",
         "Core.ResourceLoader",
         "Zenject"
     ],

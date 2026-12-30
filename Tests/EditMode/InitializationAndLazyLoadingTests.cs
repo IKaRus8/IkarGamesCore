@@ -1,12 +1,15 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using Core.Events;
 using Core.Initialization;
 using Core.Initialization.Interfaces;
 using Core.Utilities.Tools;
 using Cysharp.Threading.Tasks;
 using NUnit.Framework;
-using UniRx;
 using UnityEngine;
 using UnityEngine.TestTools;
 
@@ -20,11 +23,12 @@ namespace Core.Tests.EditMode
             var first = new ControlledStep();
             var second = new ControlledStep();
             var next = new ControlledStep();
-            var initializer = new ProjectInitializer(
+            using var bus = new EventBus();
+            var initializer = new ProjectInitializer(bus,
                 new[] { new InitializationStep(first), new InitializationStep(second) },
                 new[] { new InitializationStep(next) });
-            var progress = new List<float>();
-            using var subscription = initializer.OnProgress.Subscribe(progress.Add);
+            var progress = new List<float> { initializer.Progress };
+            using var subscription = bus.Subscribe<InitializationProgressChanged>(_ => progress.Add(initializer.Progress));
 
             var run = initializer.InitializeAsync();
 
@@ -47,12 +51,55 @@ namespace Core.Tests.EditMode
             Assert.That(progress, Is.EqualTo(new[] { 0f, 1f / 3f, 2f / 3f, 1f }));
         }
 
+        [UnityTest]
+        public IEnumerator WorkerCompletionPublishesProgressOnTheUnityThread()
+        {
+            var unityThread = Thread.CurrentThread.ManagedThreadId;
+            var first = new ControlledStep();
+            var next = new ControlledStep();
+            using var bus = new EventBus();
+            var initializer = new ProjectInitializer(bus,
+                new[] { new InitializationStep(first) },
+                new[] { new InitializationStep(next) });
+            var changes = new List<(float Published, float Stored, int ThreadId)>();
+            using var subscription = bus.Subscribe<InitializationProgressChanged>(change =>
+                changes.Add((change.Progress, initializer.Progress, Thread.CurrentThread.ManagedThreadId)));
+            var run = initializer.InitializeAsync();
+
+            Assert.That(initializer.Progress, Is.Zero);
+            Assert.That(next.Calls, Is.Zero);
+            LogAssert.Expect(LogType.Error, new Regex("ControlledStep failed:.*test worker failure"));
+            var deadline = Time.realtimeSinceStartupAsDouble + 5;
+            var worker = Task.Run(() =>
+            {
+                first.Completion.TrySetException(new InvalidOperationException("test worker failure"));
+                return Thread.CurrentThread.ManagedThreadId;
+            });
+            while ((!worker.IsCompleted || next.Calls == 0) && Time.realtimeSinceStartupAsDouble < deadline)
+            {
+                yield return null;
+            }
+
+            Assert.That(worker.IsCompleted, Is.True);
+            Assert.That(worker.GetAwaiter().GetResult(), Is.Not.EqualTo(unityThread));
+            Assert.That(next.Calls, Is.EqualTo(1));
+            Assert.That(changes, Is.EqualTo(new[] { (0.5f, 0.5f, unityThread) }));
+            Assert.That(run.Status, Is.EqualTo(UniTaskStatus.Pending));
+
+            next.Completion.TrySetResult();
+
+            Assert.That(run.Status, Is.EqualTo(UniTaskStatus.Succeeded));
+            run.GetAwaiter().GetResult();
+            Assert.That(changes, Is.EqualTo(new[] { (0.5f, 0.5f, unityThread), (1f, 1f, unityThread) }));
+        }
+
         [Test]
         public void EmptyInitializationReachesFullProgress()
         {
-            var initializer = new ProjectInitializer();
-            var progress = new List<float>();
-            using var subscription = initializer.OnProgress.Subscribe(progress.Add);
+            using var bus = new EventBus();
+            var initializer = new ProjectInitializer(bus);
+            var progress = new List<float> { initializer.Progress };
+            using var subscription = bus.Subscribe<InitializationProgressChanged>(_ => progress.Add(initializer.Progress));
 
             initializer.InitializeAsync().GetAwaiter().GetResult();
 
@@ -65,11 +112,12 @@ namespace Core.Tests.EditMode
         {
             var first = new ControlledStep();
             var next = new ControlledStep();
-            var initializer = new ProjectInitializer(
+            using var bus = new EventBus();
+            var initializer = new ProjectInitializer(bus,
                 new[] { new InitializationStep(first, required) },
                 new[] { new InitializationStep(next) });
-            var progress = new List<float>();
-            using var subscription = initializer.OnProgress.Subscribe(progress.Add);
+            var progress = new List<float> { initializer.Progress };
+            using var subscription = bus.Subscribe<InitializationProgressChanged>(_ => progress.Add(initializer.Progress));
             var run = initializer.InitializeAsync();
             var failure = new InvalidOperationException("test initialization failure");
             if (!required)
@@ -93,6 +141,80 @@ namespace Core.Tests.EditMode
             Assert.That(run.Status, Is.EqualTo(UniTaskStatus.Succeeded));
             run.GetAwaiter().GetResult();
             Assert.That(progress[^1], Is.EqualTo(1f));
+        }
+
+        [Test]
+        public void RetryIgnoresLateProgressFromThePreviousAttempt()
+        {
+            using var bus = new EventBus();
+            var required = new ControlledStep();
+            var pending = new ControlledStep();
+            var initializer = new ProjectInitializer(bus,
+                new[] { new InitializationStep(required, isRequired: true), new InitializationStep(pending) });
+            var changes = new List<(long Attempt, float Progress)>();
+            using var subscription = bus.Subscribe<InitializationProgressChanged>(change =>
+                changes.Add((change.AttemptId, change.Progress)));
+            var failedRun = initializer.InitializeAsync();
+            var previousPending = pending.Completion;
+            var failure = new InvalidOperationException("previous attempt failed");
+
+            required.Completion.TrySetException(failure);
+            Assert.That(failedRun.Status, Is.EqualTo(UniTaskStatus.Faulted));
+            Assert.That(Assert.Throws<InvalidOperationException>(() => failedRun.GetAwaiter().GetResult()),
+                Is.SameAs(failure));
+            Assert.That(changes, Is.EqualTo(new[] { (1L, 0.5f) }));
+
+            required.PrepareRetry();
+            pending.PrepareRetry();
+            var retry = initializer.InitializeAsync();
+
+            previousPending.TrySetResult();
+
+            Assert.That(initializer.Progress, Is.Zero);
+            Assert.That(changes, Is.EqualTo(new[] { (1L, 0.5f), (2L, 0f) }));
+
+            required.Completion.TrySetResult();
+            pending.Completion.TrySetResult();
+            Assert.That(retry.Status, Is.EqualTo(UniTaskStatus.Succeeded));
+            retry.GetAwaiter().GetResult();
+            Assert.That(changes, Is.EqualTo(new[] { (1L, 0.5f), (2L, 0f), (2L, 0.5f), (2L, 1f) }));
+        }
+
+        [Test]
+        public void NestedRetryLetsSubscribersIgnoreProgressFromAnOlderAttempt()
+        {
+            using var bus = new EventBus();
+            var initializer = new ProjectInitializer(bus);
+            var other = new ProjectInitializer(bus);
+            using var restart = bus.Subscribe<InitializationProgressChanged>(change =>
+            {
+                if (change.OwnerId == initializer.OwnerId && change.AttemptId == 1)
+                {
+                    initializer.InitializeAsync().GetAwaiter().GetResult();
+                }
+            });
+            var delivered = new List<(Guid OwnerId, long AttemptId, float Progress)>();
+            var observed = new List<float> { initializer.Progress };
+            using var subscription = bus.Subscribe<InitializationProgressChanged>(change =>
+            {
+                delivered.Add((change.OwnerId, change.AttemptId, change.Progress));
+                if (change.OwnerId == initializer.OwnerId && change.AttemptId == initializer.AttemptId)
+                {
+                    observed.Add(initializer.Progress);
+                }
+            });
+
+            other.InitializeAsync().GetAwaiter().GetResult();
+            initializer.InitializeAsync().GetAwaiter().GetResult();
+
+            Assert.That(delivered, Is.EqualTo(new[]
+            {
+                (other.OwnerId, 1L, 1f),
+                (initializer.OwnerId, 2L, 0f),
+                (initializer.OwnerId, 2L, 1f),
+                (initializer.OwnerId, 1L, 1f)
+            }));
+            Assert.That(observed, Is.EqualTo(new[] { 0f, 0f, 1f }));
         }
 
         [Test]
@@ -162,8 +284,10 @@ namespace Core.Tests.EditMode
 
         private sealed class ControlledStep : IInitializableAsync
         {
-            public UniTaskCompletionSource Completion { get; } = new();
+            public UniTaskCompletionSource Completion { get; private set; } = new();
             public int Calls { get; private set; }
+
+            public void PrepareRetry() => Completion = new();
 
             public UniTask InitializeAsync()
             {

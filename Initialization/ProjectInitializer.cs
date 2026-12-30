@@ -1,26 +1,40 @@
 using System;
 using System.Linq;
+using Core.Events.Interfaces;
 using Core.Initialization.Interfaces;
 using Core.Utilities.Tools.Logger;
 using Cysharp.Threading.Tasks;
-using UniRx;
 
 namespace Core.Initialization
 {
     public class ProjectInitializer : IProjectInitializer
     {
         private readonly InitializationStep[][] _phases;
+        private readonly IEventBus _eventBus;
 
-        private readonly ReactiveProperty<float> _progress = new(0f);
-        public IObservable<float> OnProgress => _progress; // read-only
+        /// <inheritdoc />
+        public Guid OwnerId { get; } = Guid.NewGuid();
 
-        public ProjectInitializer(params InitializationStep[][] phases)
+        /// <inheritdoc />
+        public long AttemptId { get; private set; }
+
+        /// <inheritdoc />
+        public float Progress { get; private set; }
+
+        /// <summary>Создаёт инициализатор с этапами запуска и общей шиной уведомлений.</summary>
+        public ProjectInitializer(IEventBus eventBus, params InitializationStep[][] phases)
         {
+            _eventBus = eventBus ?? throw new ArgumentNullException(nameof(eventBus));
             _phases = phases;
         }
 
+        /// <inheritdoc />
         public async UniTask InitializeAsync()
         {
+            await UniTask.SwitchToMainThread();
+
+            var attemptId = ++AttemptId;
+            SetProgress(attemptId, 0f);
             var total = _phases.Sum(phase => phase.Length);
             var completed = 0;
 
@@ -30,7 +44,10 @@ namespace Core.Initialization
                 {
                     try
                     {
-                        await entry.Service.InitializeAsync();
+                        await using (UniTask.ReturnToMainThread())
+                        {
+                            await entry.Service.InitializeAsync();
+                        }
                     }
                     catch (Exception e) when (!entry.IsRequired)
                     {
@@ -39,7 +56,7 @@ namespace Core.Initialization
                     finally
                     {
                         completed++;
-                        _progress.Value = (float)completed / total;
+                        SetProgress(attemptId, (float)completed / total);
                     }
                 });
 
@@ -48,9 +65,20 @@ namespace Core.Initialization
                 CustomLogger.Log($"--- Phase {index + 1} completed ---", this);
             }
 
-            _progress.Value = 1f;
+            SetProgress(attemptId, 1f);
 
             CustomLogger.Log("✅ All services initialized.", this);
+        }
+
+        private void SetProgress(long attemptId, float progress)
+        {
+            if (attemptId != AttemptId || Progress == progress)
+            {
+                return;
+            }
+
+            Progress = progress;
+            _eventBus.Publish(new InitializationProgressChanged(OwnerId, attemptId, progress));
         }
     }
 }

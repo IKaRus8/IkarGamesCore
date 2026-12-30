@@ -8,11 +8,8 @@ namespace Core.ModifierSystem.Interfaces
     /// </summary>
     public interface IModifierSystem<TStat> where TStat : struct, Enum
     {
-        /// <summary>
-        /// Синхронно сообщает о последующих изменениях модификаторов сущностей.
-        /// </summary>
-        /// <returns>Подписка, освобождение которой прекращает уведомления.</returns>
-        IDisposable SubscribeChanged(Action<StatModifierChanged<TStat>> handler);
+        /// <summary>Идентификатор владельца для фильтрации уведомлений <see cref="StatModifierChanged{TStat}"/>.</summary>
+        Guid OwnerId { get; }
 
         /// <summary>
         /// Добавляет модификатор к сущности.

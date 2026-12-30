@@ -1,32 +1,43 @@
 using System;
 using Core.Currencies.Interfaces;
+using Core.Events.Interfaces;
 using Core.Resources;
 
 namespace Core.Currencies
 {
+    /// <inheritdoc />
     public class Currency : ICurrency
     {
-        private readonly Balance _balance;
+        private readonly IEventBus _eventBus;
         private readonly Action<float> _stageValue;
 
+        /// <inheritdoc />
+        public Guid OwnerId { get; } = Guid.NewGuid();
+
+        /// <inheritdoc />
         public string Id { get; }
-        public IReadOnlyValue<float> ValueRx => _balance;
 
-        public Currency(string id, float startValue = 0) : this(id, startValue, null) { }
+        /// <inheritdoc />
+        public float Balance { get; private set; }
 
-        internal Currency(string id, float startValue, Action<float> stageValue)
+        /// <summary>Создаёт самостоятельный кошелёк с указанным начальным балансом и общей шиной событий.</summary>
+        public Currency(string id, IEventBus eventBus, float startValue = 0) : this(id, eventBus, startValue, null) { }
+
+        internal Currency(string id, IEventBus eventBus, float startValue, Action<float> stageValue)
         {
             Id = id;
+            _eventBus = eventBus ?? throw new ArgumentNullException(nameof(eventBus));
             _stageValue = stageValue;
-            _balance = new Balance(IsValidAmount(startValue) ? startValue : 0f);
+            Balance = IsValidAmount(startValue) ? startValue : 0f;
         }
 
+        /// <inheritdoc />
         public bool TryAdd(float amount)
         {
             if (!IsValidAmount(amount))
                 return false;
 
-            var current = _balance.Value;
+            var current = Balance;
             var next = (float)(current + amount);
             if (!HasAccurateSum(next, current, amount))
                 return false;
@@ -35,21 +46,24 @@ namespace Core.Currencies
             return true;
         }
 
+        /// <inheritdoc />
         public void Remove(float amount)
         {
             if (!IsValidAmount(amount))
                 return;
 
-            var current = _balance.Value;
+            var current = Balance;
             if (TryGetBalanceAfterSpend(current, Math.Min(amount, current), out var remaining))
                 SetBalance(remaining);
         }
 
-        public bool IsEnough(float amount) => TryGetBalanceAfterSpend(_balance.Value, amount, out _);
+        /// <inheritdoc />
+        public bool IsEnough(float amount) => TryGetBalanceAfterSpend(Balance, amount, out _);
 
+        /// <inheritdoc />
         public bool TrySpend(float amount)
         {
-            if (!TryGetBalanceAfterSpend(_balance.Value, amount, out var remaining))
+            if (!TryGetBalanceAfterSpend(Balance, amount, out var remaining))
                 return false;
 
             SetBalance(remaining);
@@ -92,75 +106,17 @@ namespace Core.Currencies
 
         private void SetBalance(float value)
         {
-            if (_balance.Value.Equals(value))
+            if (Balance.Equals(value))
                 return;
 
             _stageValue?.Invoke(value);
-            _balance.SetValue(value);
-            _balance.Publish(value);
+            AcceptBalance(value);
+            PublishBalance(value);
         }
 
-        internal void AcceptBalance(float value) => _balance.SetValue(value);
+        internal void AcceptBalance(float value) => Balance = value;
 
-        internal void NotifyAcceptedBalance(float value, Action<Exception> onError) => _balance.Publish(value, onError);
-
-        private sealed class Balance : IReadOnlyValue<float>
-        {
-            private event Action<float> Changed;
-
-            public float Value { get; private set; }
-
-            public Balance(float value) => Value = value;
-
-            public void SetValue(float value) => Value = value;
-
-            public void Publish(float value) => Changed?.Invoke(value);
-
-            public void Publish(float value, Action<Exception> onError)
-            {
-                var changed = Changed;
-                if (changed == null)
-                    return;
-
-                foreach (Action<float> notify in changed.GetInvocationList())
-                {
-                    try { notify(value); }
-                    catch (Exception error) { onError(error); }
-                }
-            }
-
-            public IDisposable Subscribe(IObserver<float> observer)
-            {
-                if (observer == null)
-                    throw new ArgumentNullException(nameof(observer));
-
-                observer.OnNext(Value);
-                return new Subscription(this, observer.OnNext);
-            }
-
-            private sealed class Subscription : IDisposable
-            {
-                private readonly Balance _balance;
-                private Action<float> _onNext;
-
-                public Subscription(Balance balance, Action<float> onNext)
-                {
-                    _balance = balance;
-                    _onNext = onNext;
-                    _balance.Changed += Notify;
-                }
-
-                private void Notify(float value) => _onNext?.Invoke(value);
-
-                public void Dispose()
-                {
-                    if (_onNext == null)
-                        return;
-
-                    _balance.Changed -= Notify;
-                    _onNext = null;
-                }
-            }
-        }
+        internal void PublishBalance(float value) =>
+            _eventBus.Publish(new CurrencyBalanceChanged(OwnerId, Id, value));
     }
 }

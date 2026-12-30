@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Core.Currencies;
+using Core.Events;
 using Core.Inventory;
 using Core.Inventory.Interfaces;
 using Core.Purchase;
@@ -38,7 +39,8 @@ namespace Core.Tests.EditMode
             {
                 string claimId;
                 var saves = new JsonSaveStore(file, new CustomItemConverter());
-                using (var currencies = new CurrenciesController(saves))
+                using var bus = new EventBus();
+                using (var currencies = new CurrenciesController(saves, bus))
                 {
                     var inventory = new InventoryStore(saves);
                     var wood = new WoodHandler(currencies);
@@ -51,7 +53,7 @@ namespace Core.Tests.EditMode
                     Assert.That(rewards.GrantRewardsImmediately(new[] { Wood(8), Tool(2) }).Count, Is.EqualTo(2));
                     var product = Offer(Wood(2), Tool(1), Wood(3));
                     Assert.That(purchases.Check(product).IsSuccess, Is.True);
-                    Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(8));
+                    Assert.That(currencies.GetCurrency(WoodId).Balance, Is.EqualTo(8));
                     Assert.That(inventory.TryGet<ToolItem>(ToolId, out var before), Is.True);
                     Assert.That(before.Amount, Is.EqualTo(2));
 
@@ -68,13 +70,13 @@ namespace Core.Tests.EditMode
                 }
 
                 saves = new JsonSaveStore(file, new CustomItemConverter());
-                using (var currencies = new CurrenciesController(saves))
+                using (var currencies = new CurrenciesController(saves, bus))
                 {
                     var inventory = new InventoryStore(saves);
                     var pending = new PendingRewardService(inventory, saves);
                     var rewards = CreateRewards(new WoodHandler(currencies), new ToolHandler(inventory), pending, saves);
 
-                    Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(3));
+                    Assert.That(currencies.GetCurrency(WoodId).Balance, Is.EqualTo(3));
                     Assert.That(inventory.TryGet<ToolItem>(ToolId, out var item), Is.True);
                     Assert.That(item.Amount, Is.EqualTo(1));
                     Assert.That(pending.TryGet(claimId, out var reward), Is.True);
@@ -109,7 +111,8 @@ namespace Core.Tests.EditMode
                 string source;
                 (string Ordinary, string Choice) ids;
                 var saves = new JsonSaveStore(file);
-                using (var currencies = new CurrenciesController(saves))
+                using var bus = new EventBus();
+                using (var currencies = new CurrenciesController(saves, bus))
                 {
                     var inventory = new InventoryStore(saves);
                     var pending = new PendingRewardService(inventory, saves);
@@ -127,7 +130,7 @@ namespace Core.Tests.EditMode
                     saves.Flush();
 
                     ids = AssertPendingPurchase(pending, source);
-                    Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(6f));
+                    Assert.That(currencies.GetCurrency(WoodId).Balance, Is.EqualTo(6f));
                 }
 
                 var document = JObject.Parse(File.ReadAllText(file));
@@ -139,7 +142,7 @@ namespace Core.Tests.EditMode
                     new PendingReward(ids.Choice, source, choice))), Is.True);
 
                 saves = new JsonSaveStore(file);
-                using (var currencies = new CurrenciesController(saves))
+                using (var currencies = new CurrenciesController(saves, bus))
                 {
                     var pending = new PendingRewardService(new InventoryStore(saves), saves);
                     var rewards = new RewardService(new List<IRewardHandler> { new WoodHandler(currencies) }, pending, saves);
@@ -149,20 +152,20 @@ namespace Core.Tests.EditMode
                     Assert.That(rewards.TryClaimReward(ids.Choice, 2), Is.False);
                     Assert.That(rewards.TryClaimReward(ids.Choice, 1), Is.True);
                     Assert.That(rewards.TryClaimReward(ids.Choice, 1), Is.False);
-                    Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(13f));
+                    Assert.That(currencies.GetCurrency(WoodId).Balance, Is.EqualTo(13f));
                     Assert.That(pending.GetPendingRewards().Single().Id, Is.EqualTo(ids.Ordinary));
                     Assert.That(rewards.TryClaimReward(ids.Ordinary), Is.True);
                 }
 
                 saves = new JsonSaveStore(file);
-                using var restoredCurrencies = new CurrenciesController(saves);
+                using var restoredCurrencies = new CurrenciesController(saves, bus);
                 var restoredPending = new PendingRewardService(new InventoryStore(saves), saves);
                 var restoredRewards = new RewardService(new List<IRewardHandler> { new WoodHandler(restoredCurrencies) },
                     restoredPending, saves);
                 Assert.That(restoredPending.GetPendingRewards(), Is.Empty);
                 Assert.That(restoredRewards.TryClaimReward(ids.Choice, 1), Is.False);
                 Assert.That(restoredRewards.TryClaimReward(ids.Ordinary), Is.False);
-                Assert.That(restoredCurrencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(16f));
+                Assert.That(restoredCurrencies.GetCurrency(WoodId).Balance, Is.EqualTo(16f));
             }
             finally
             {
@@ -266,7 +269,8 @@ namespace Core.Tests.EditMode
                 saves = new JsonSaveStore(file, new CustomItemConverter());
                 inventory = new InventoryStore(saves);
                 pending = new PendingRewardService(inventory, saves);
-                using (var currencies = new CurrenciesController(saves))
+                using var bus = new EventBus();
+                using (var currencies = new CurrenciesController(saves, bus))
                 {
                     var rewards = CreateRewards(new WoodHandler(currencies), new ToolHandler(inventory), pending, saves);
                     Assert.That(rewards.ClaimAll().Single().Id, Is.EqualTo("ordinary"));
@@ -359,7 +363,8 @@ namespace Core.Tests.EditMode
             {
                 string claimId;
                 var saves = new JsonSaveStore(file, new CustomItemConverter());
-                using (var currencies = new CurrenciesController(saves))
+                using var bus = new EventBus();
+                using (var currencies = new CurrenciesController(saves, bus))
                 {
                     Assert.Throws<ArgumentException>(() => currencies.TryAddCurrency("inventory", 1f));
                     Assert.That(saves.Exists("save.inventory"), Is.False);
@@ -376,7 +381,7 @@ namespace Core.Tests.EditMode
                 saves = new JsonSaveStore(file, new CustomItemConverter());
                 var loadedInventory = new InventoryStore(saves);
                 Assert.That(loadedInventory.Items.Count, Is.EqualTo(2));
-                using (var currencies = new CurrenciesController(saves))
+                using (var currencies = new CurrenciesController(saves, bus))
                     Assert.Throws<ArgumentException>(() => currencies.RemoveCurrency("inventory", 1f));
 
                 saves.Flush();
@@ -393,9 +398,9 @@ namespace Core.Tests.EditMode
                 Assert.That(pending.TryGet(claimId, out var reward), Is.True);
                 Assert.That((reward.Source, reward.Reward.Type, reward.Reward.Id, reward.Reward.Amount),
                     Is.EqualTo(("purchase", WoodType, WoodId, 3f)));
-                using var restoredCurrencies = new CurrenciesController(saves);
-                Assert.That(restoredCurrencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(8f));
-                Assert.That(restoredCurrencies.GetCurrency("Inventory").ValueRx.Value, Is.EqualTo(5f));
+                using var restoredCurrencies = new CurrenciesController(saves, bus);
+                Assert.That(restoredCurrencies.GetCurrency(WoodId).Balance, Is.EqualTo(8f));
+                Assert.That(restoredCurrencies.GetCurrency("Inventory").Balance, Is.EqualTo(5f));
             }
             finally
             {
@@ -408,7 +413,8 @@ namespace Core.Tests.EditMode
         {
             var saves = new MemorySaveService();
             saves.Seed("save.wood", float.MaxValue);
-            using var currencies = new CurrenciesController(saves);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(saves, bus);
             var inventory = new InventoryStore(saves);
             var pending = new PendingRewardService(inventory, saves);
             var wood = new WoodHandler(currencies);
@@ -419,7 +425,7 @@ namespace Core.Tests.EditMode
 
             Assert.That(purchases.Check(product).Reason, Is.EqualTo(PurchaseResultReason.NotEnoughResources));
             Assert.That(purchases.Buy(product).Reason, Is.EqualTo(PurchaseResultReason.NotEnoughResources));
-            Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(float.MaxValue));
+            Assert.That(currencies.GetCurrency(WoodId).Balance, Is.EqualTo(float.MaxValue));
             Assert.That(wood.BalanceChecks, Is.EqualTo(2));
             Assert.That(wood.SpendCalls, Is.Zero);
             Assert.That(pending.GetPendingRewards(), Is.Empty);
@@ -431,7 +437,8 @@ namespace Core.Tests.EditMode
         {
             var saves = new MemorySaveService();
             saves.Seed("save.wood", float.MaxValue);
-            using var currencies = new CurrenciesController(saves);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(saves, bus);
             var inventory = new InventoryStore(saves);
             var pending = new PendingRewardService(inventory, saves);
             var rewards = CreateRewards(new WoodHandler(currencies), new ToolHandler(inventory), pending, saves);
@@ -440,14 +447,14 @@ namespace Core.Tests.EditMode
             saves.Writes.Clear();
 
             Assert.That(rewards.TryClaimReward(claimId), Is.False);
-            Assert.That(wood.ValueRx.Value, Is.EqualTo(float.MaxValue));
+            Assert.That(wood.Balance, Is.EqualTo(float.MaxValue));
             Assert.That(pending.TryGet(claimId, out _), Is.True);
             Assert.That(saves.Writes, Is.Empty);
 
             Assert.That(wood.TrySpend(float.MaxValue), Is.True);
             Assert.That(rewards.TryClaimReward(claimId), Is.True);
             Assert.That(rewards.TryClaimReward(claimId), Is.False);
-            Assert.That(wood.ValueRx.Value, Is.EqualTo(float.MaxValue));
+            Assert.That(wood.Balance, Is.EqualTo(float.MaxValue));
             Assert.That(pending.TryGet(claimId, out _), Is.False);
         }
 
@@ -457,7 +464,8 @@ namespace Core.Tests.EditMode
         {
             var reads = new List<string>();
             var saves = new MemorySaveService { OnRead = reads.Add };
-            using var currencies = new CurrenciesController(saves);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(saves, bus);
             var inventory = new InventoryStore(saves);
             var pending = new PendingRewardService(inventory, saves);
             var wood = new WoodHandler(currencies);
@@ -482,7 +490,8 @@ namespace Core.Tests.EditMode
         {
             var saves = new MemorySaveService();
             saves.Seed("save.wood", 8f);
-            using var currencies = new CurrenciesController(saves);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(saves, bus);
             var inventory = new InventoryStore(saves);
             var pending = new PendingRewardService(inventory, saves);
             var wood = new WoodHandler(currencies);
@@ -510,7 +519,7 @@ namespace Core.Tests.EditMode
 
             Assert.That(wood.BalanceChecks + tool.ResolveCalls, Is.Zero);
             Assert.That(wood.SpendCalls, Is.Zero);
-            Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(8));
+            Assert.That(currencies.GetCurrency(WoodId).Balance, Is.EqualTo(8));
             Assert.That(pending.GetPendingRewards(), Is.Empty);
             Assert.That(saves.Writes, Is.Empty);
         }
@@ -520,7 +529,8 @@ namespace Core.Tests.EditMode
         {
             var saves = new MemorySaveService();
             saves.Seed("save.wood", 8f);
-            using var currencies = new CurrenciesController(saves);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(saves, bus);
             var inventory = new InventoryStore(saves);
             var pending = new PendingRewardService(inventory, saves);
             var wood = new WoodHandler(currencies);
@@ -557,7 +567,7 @@ namespace Core.Tests.EditMode
                 Is.EqualTo(PurchaseResultReason.UnsupportedReward));
             Assert.That(wood.BalanceChecks, Is.Zero);
             Assert.That(wood.SpendCalls, Is.Zero);
-            Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(8));
+            Assert.That(currencies.GetCurrency(WoodId).Balance, Is.EqualTo(8));
             Assert.That(pending.GetPendingRewards(), Is.Empty);
             Assert.That(saves.Writes, Is.Empty);
         }
@@ -568,7 +578,8 @@ namespace Core.Tests.EditMode
         {
             var saves = new MemorySaveService();
             saves.Seed("save.wood", 8f);
-            using var currencies = new CurrenciesController(saves);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(saves, bus);
             var pending = new PendingRewardService(new InventoryStore(saves), saves);
             var original = new ExternalResource(WoodType, WoodId) { Amount = 3f };
             IResourceModel reward = derivesFromResourceModel ? new DerivedResourceModel(original) : original;
@@ -592,14 +603,14 @@ namespace Core.Tests.EditMode
             Assert.That(reward.Type, Is.Empty);
             Assert.That(wood.BalanceChecks, Is.EqualTo(1));
             Assert.That(wood.SpendCalls, Is.EqualTo(1));
-            Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(6f));
+            Assert.That(currencies.GetCurrency(WoodId).Balance, Is.EqualTo(6f));
             var entry = pending.GetPendingRewards().Single();
             Assert.That(entry.Source, Is.EqualTo(purchase.TransactionId));
             Assert.That((entry.Reward.Type, entry.Reward.Id, entry.Reward.Amount), Is.EqualTo((WoodType, WoodId, 3f)));
             Assert.That(rewards.TryClaimReward(entry.Id), Is.True);
             Assert.That(rewards.TryClaimReward(entry.Id), Is.False);
             Assert.That(pending.GetPendingRewards(), Is.Empty);
-            Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(9f));
+            Assert.That(currencies.GetCurrency(WoodId).Balance, Is.EqualTo(9f));
             Assert.That(wood.BalanceChecks, Is.EqualTo(1));
             Assert.That(wood.SpendCalls, Is.EqualTo(1));
         }
@@ -609,7 +620,8 @@ namespace Core.Tests.EditMode
         public void ImmediateGrantAppliesAndReturnsTheSameSnapshotWhenTheOriginalRewardChanges(bool derivesFromResourceModel)
         {
             var saves = new MemorySaveService();
-            using var currencies = new CurrenciesController(saves);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(saves, bus);
             var pending = new PendingRewardService(new InventoryStore(saves), saves);
             var original = new ExternalResource(WoodType, WoodId) { Amount = 3f };
             IResourceModel reward = derivesFromResourceModel ? new DerivedResourceModel(original) : original;
@@ -628,15 +640,16 @@ namespace Core.Tests.EditMode
 
             Assert.That(reward.Type, Is.Null);
             Assert.That((granted.Type, granted.Id, granted.Amount), Is.EqualTo((WoodType, WoodId, 3f)));
-            Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(3f));
-            Assert.That(currencies.GetCurrency("changed").ValueRx.Value, Is.Zero);
+            Assert.That(currencies.GetCurrency(WoodId).Balance, Is.EqualTo(3f));
+            Assert.That(currencies.GetCurrency("changed").Balance, Is.Zero);
         }
 
         [Test]
         public void HandlerRegistrationsRejectMissingResourceTypes()
         {
             var saves = new MemorySaveService();
-            using var currencies = new CurrenciesController(saves);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(saves, bus);
             var pending = new PendingRewardService(new InventoryStore(saves), saves);
 
             foreach (var type in new[] { null, string.Empty, " \t" })

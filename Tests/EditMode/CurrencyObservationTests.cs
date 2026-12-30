@@ -1,8 +1,10 @@
+using System;
 using System.Collections.Generic;
 using Core.Currencies;
 using Core.Currencies.Interfaces;
+using Core.Events;
+using Core.ResourceLoader;
 using NUnit.Framework;
-using UniRx;
 
 namespace Core.Tests.EditMode
 {
@@ -11,9 +13,10 @@ namespace Core.Tests.EditMode
         [Test]
         public void CurrencyModelRejectsInvalidAmountsWithoutChangingTheBalance()
         {
-            ICurrency currency = new Currency("wood", 3f);
+            using var bus = new EventBus();
+            ICurrency currency = new Currency("wood", bus, 3f);
             var observed = new List<float>();
-            using var subscription = currency.ValueRx.Subscribe(observed.Add);
+            using var subscription = bus.Subscribe<CurrencyBalanceChanged>(change => observed.Add(change.Balance));
 
             foreach (var amount in new[] { -2f, float.NaN, float.PositiveInfinity, float.NegativeInfinity })
             {
@@ -23,22 +26,29 @@ namespace Core.Tests.EditMode
                 Assert.That(currency.TrySpend(amount), Is.False);
             }
 
-            Assert.That(currency.ValueRx.Value, Is.EqualTo(3f));
-            Assert.That(observed, Is.EqualTo(new[] { 3f }));
+            Assert.That(currency.Balance, Is.EqualTo(3f));
+            Assert.That(observed, Is.Empty);
         }
 
         [Test]
         public void CurrencyModelAcceptsPositiveAndZeroAmountsAndPublishesOnlyChanges()
         {
-            ICurrency currency = new Currency("wood", 3f);
-            var observed = new List<float>();
-            using var subscription = currency.ValueRx.Subscribe(observed.Add);
+            using var bus = new EventBus();
+            ICurrency currency = new Currency("wood", bus, 3f);
+            var observed = new List<CurrencyBalanceChanged>();
+            using var subscription = bus.Subscribe<CurrencyBalanceChanged>(observed.Add);
 
+            Assert.That(currency.Balance, Is.EqualTo(3f));
+            Assert.That(observed, Is.Empty);
             Assert.That(currency.TryAdd(2f), Is.True);
             Assert.That(currency.TryAdd(0f), Is.True);
 
-            Assert.That(currency.ValueRx.Value, Is.EqualTo(5f));
-            Assert.That(observed, Is.EqualTo(new[] { 3f, 5f }));
+            Assert.That(currency.Balance, Is.EqualTo(5f));
+            Assert.That(observed, Has.Count.EqualTo(1));
+            Assert.That(currency.OwnerId, Is.Not.EqualTo(Guid.Empty));
+            Assert.That(observed[0].OwnerId, Is.EqualTo(currency.OwnerId));
+            Assert.That(observed[0].CurrencyId, Is.EqualTo("wood"));
+            Assert.That(observed[0].Balance, Is.EqualTo(5f));
         }
 
         [Test]
@@ -47,14 +57,13 @@ namespace Core.Tests.EditMode
             var storage = new MemorySaveService();
             storage.Seed("save.wood", float.MaxValue);
             storage.Seed("save.gold", 1f);
-            using var controller = new CurrenciesController(storage);
+            using var bus = new EventBus();
+            using var controller = new CurrenciesController(storage, bus);
             ICurrenciesController currencies = controller;
             var wood = currencies.GetCurrency("wood");
             var gold = currencies.GetCurrency("gold");
-            var observed = new List<float>();
-            var observedGold = new List<float>();
-            using var subscription = wood.ValueRx.Subscribe(observed.Add);
-            using var goldSubscription = gold.ValueRx.Subscribe(observedGold.Add);
+            var observed = new List<CurrencyBalanceChanged>();
+            using var subscription = bus.Subscribe<CurrencyBalanceChanged>(observed.Add);
 
             foreach (var amount in new[] { -2f, float.NaN, float.PositiveInfinity, float.NegativeInfinity })
             {
@@ -79,13 +88,12 @@ namespace Core.Tests.EditMode
             Assert.That(wood.TryAdd(0f), Is.True);
             Assert.That(wood.TrySpend(0f), Is.True);
 
-            Assert.That(wood.ValueRx.Value, Is.EqualTo(float.MaxValue));
+            Assert.That(wood.Balance, Is.EqualTo(float.MaxValue));
             Assert.That(storage.Get<float>("save.wood"), Is.EqualTo(float.MaxValue));
-            Assert.That(gold.ValueRx.Value, Is.EqualTo(1f));
+            Assert.That(gold.Balance, Is.EqualTo(1f));
             Assert.That(storage.Get<float>("save.gold"), Is.EqualTo(1f));
             Assert.That(storage.Writes, Is.Empty);
-            Assert.That(observed, Is.EqualTo(new[] { float.MaxValue }));
-            Assert.That(observedGold, Is.EqualTo(new[] { 1f }));
+            Assert.That(observed, Is.Empty);
         }
 
         [Test]
@@ -94,10 +102,11 @@ namespace Core.Tests.EditMode
             const float initial = 32_000_000f;
             var storage = new MemorySaveService();
             storage.Seed("save.wood", initial);
-            using var currencies = new CurrenciesController(storage);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(storage, bus);
             var wood = currencies.GetCurrency("wood");
             var observed = new List<float>();
-            using var subscription = wood.ValueRx.Subscribe(observed.Add);
+            using var subscription = bus.Subscribe<CurrencyBalanceChanged>(change => observed.Add(change.Balance));
 
             Assert.That(currencies.TryAddCurrency("wood", 3f), Is.False);
             currencies.RemoveCurrency("wood", 3f);
@@ -105,20 +114,20 @@ namespace Core.Tests.EditMode
             Assert.That(currencies.IsEnough("wood", 3f), Is.False);
             Assert.That(wood.TrySpend(3f), Is.False);
 
-            Assert.That(wood.ValueRx.Value, Is.EqualTo(initial));
+            Assert.That(wood.Balance, Is.EqualTo(initial));
             Assert.That(storage.Get<float>("save.wood"), Is.EqualTo(initial));
             Assert.That(storage.Writes, Is.Empty);
-            Assert.That(observed, Is.EqualTo(new[] { initial }));
+            Assert.That(observed, Is.Empty);
 
             Assert.That(wood.TryAdd(4f), Is.True);
-            Assert.That(wood.ValueRx.Value, Is.EqualTo(initial + 4f));
+            Assert.That(wood.Balance, Is.EqualTo(initial + 4f));
             Assert.That(currencies.IsEnough("wood", 4f), Is.True);
             Assert.That(wood.TrySpend(4f), Is.True);
 
-            Assert.That(wood.ValueRx.Value, Is.EqualTo(initial));
+            Assert.That(wood.Balance, Is.EqualTo(initial));
             Assert.That(storage.Writes,
                 Is.EqualTo(new[] { ("save.wood", (object)(initial + 4f)), ("save.wood", (object)initial) }));
-            Assert.That(observed, Is.EqualTo(new[] { initial, initial + 4f, initial }));
+            Assert.That(observed, Is.EqualTo(new[] { initial + 4f, initial }));
         }
 
         [Test]
@@ -126,10 +135,11 @@ namespace Core.Tests.EditMode
         {
             var storage = new MemorySaveService();
             storage.Seed("save.wood", 10f);
-            using var currencies = new CurrenciesController(storage);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(storage, bus);
             var wood = currencies.GetCurrency("wood");
             var observed = new List<float>();
-            using var subscription = wood.ValueRx.Subscribe(observed.Add);
+            using var subscription = bus.Subscribe<CurrencyBalanceChanged>(change => observed.Add(change.Balance));
 
             foreach (var amount in new[] { 0.01f, 0.000001f })
             {
@@ -140,18 +150,18 @@ namespace Core.Tests.EditMode
                 Assert.That(wood.TrySpend(amount), Is.False);
             }
 
-            Assert.That(wood.ValueRx.Value, Is.EqualTo(10f));
+            Assert.That(wood.Balance, Is.EqualTo(10f));
             Assert.That(storage.Writes, Is.Empty);
-            Assert.That(observed, Is.EqualTo(new[] { 10f }));
+            Assert.That(observed, Is.Empty);
 
             Assert.That(currencies.IsEnough("wood", 0.1f), Is.True);
             Assert.That(wood.TrySpend(0.1f), Is.True);
-            Assert.That(wood.ValueRx.Value, Is.EqualTo(9.9f));
+            Assert.That(wood.Balance, Is.EqualTo(9.9f));
             Assert.That(wood.TryAdd(0.1f), Is.True);
 
-            Assert.That(wood.ValueRx.Value, Is.EqualTo(10f));
+            Assert.That(wood.Balance, Is.EqualTo(10f));
             Assert.That(storage.Writes, Is.EqualTo(new[] { ("save.wood", (object)9.9f), ("save.wood", (object)10f) }));
-            Assert.That(observed, Is.EqualTo(new[] { 10f, 9.9f, 10f }));
+            Assert.That(observed, Is.EqualTo(new[] { 9.9f, 10f }));
         }
 
         [Test]
@@ -159,10 +169,11 @@ namespace Core.Tests.EditMode
         {
             var storage = new MemorySaveService();
             storage.Seed("save.wood", 3f);
-            using var currencies = new CurrenciesController(storage);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(storage, bus);
             var wood = currencies.GetCurrency("wood");
             var observed = new List<float>();
-            using var subscription = wood.ValueRx.Subscribe(observed.Add);
+            using var subscription = bus.Subscribe<CurrencyBalanceChanged>(change => observed.Add(change.Balance));
 
             Assert.That(currencies.IsEnough("wood", 4f), Is.False);
             Assert.That(wood.TrySpend(4f), Is.False);
@@ -170,15 +181,15 @@ namespace Core.Tests.EditMode
 
             Assert.That(currencies.IsEnough("wood", 2f), Is.True);
             Assert.That(wood.TrySpend(2f), Is.True);
-            Assert.That(wood.ValueRx.Value, Is.EqualTo(1f));
+            Assert.That(wood.Balance, Is.EqualTo(1f));
             Assert.That(storage.Writes, Is.EqualTo(new[] { ("save.wood", (object)1f) }));
 
             currencies.RemoveCurrency("wood", 2f);
             currencies.RemoveCurrency("wood", 2f);
 
-            Assert.That(wood.ValueRx.Value, Is.Zero);
+            Assert.That(wood.Balance, Is.Zero);
             Assert.That(storage.Writes, Is.EqualTo(new[] { ("save.wood", (object)1f), ("save.wood", (object)0f) }));
-            Assert.That(observed, Is.EqualTo(new[] { 3f, 1f, 0f }));
+            Assert.That(observed, Is.EqualTo(new[] { 1f, 0f }));
         }
 
         [Test]
@@ -188,12 +199,13 @@ namespace Core.Tests.EditMode
             {
                 var storage = new MemorySaveService();
                 storage.Seed("save.wood", legacy);
-                using var currencies = new CurrenciesController(storage);
+                using var bus = new EventBus();
+                using var currencies = new CurrenciesController(storage, bus);
                 var wood = currencies.GetCurrency("wood");
                 var observed = new List<float>();
-                using var subscription = wood.ValueRx.Subscribe(observed.Add);
+                using var subscription = bus.Subscribe<CurrencyBalanceChanged>(change => observed.Add(change.Balance));
 
-                Assert.That(wood.ValueRx.Value, Is.Zero);
+                Assert.That(wood.Balance, Is.Zero);
                 Assert.That(wood.TrySpend(1f), Is.False);
                 Assert.That(wood.TrySpend(0f), Is.True);
                 Assert.That(wood.TryAdd(0f), Is.True);
@@ -201,35 +213,120 @@ namespace Core.Tests.EditMode
 
                 Assert.That(storage.Get<float>("save.wood").Equals(legacy), Is.True);
                 Assert.That(storage.Writes, Is.Empty);
-                Assert.That(observed, Is.EqualTo(new[] { 0f }));
+                Assert.That(observed, Is.Empty);
 
                 Assert.That(wood.TryAdd(2f), Is.True);
                 Assert.That(storage.Writes, Is.EqualTo(new[] { ("save.wood", (object)2f) }));
-                Assert.That(observed, Is.EqualTo(new[] { 0f, 2f }));
+                Assert.That(observed, Is.EqualTo(new[] { 2f }));
             }
         }
 
         [Test]
-        public void SubscriberReceivesCurrentBalanceThenOnlyChangesAndCanUnsubscribe()
+        public void SubscriberReadsCurrentBalanceAndReceivesOnlyFutureChangesUntilDisposed()
         {
             var storage = new MemorySaveService();
             storage.Seed("save.wood", 3f);
-            using var controller = new CurrenciesController(storage);
-            ICurrenciesController currencies = controller;
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(storage, bus);
             var wood = currencies.GetCurrency("wood");
-            var observed = new List<(float Value, float Staged)>();
+            var observed = new List<(float Published, float Current, float Staged)>();
 
-            using var subscription = wood.ValueRx.Subscribe(value =>
-                observed.Add((value, storage.Get<float>("save.wood"))));
+            Assert.That(wood.Balance, Is.EqualTo(3f));
+            using var subscription = bus.Subscribe<CurrencyBalanceChanged>(change =>
+                observed.Add((change.Balance, wood.Balance, storage.Get<float>("save.wood"))));
+            Assert.That(observed, Is.Empty);
             Assert.That(currencies.TryAddCurrency("wood", 0f), Is.True);
             Assert.That(currencies.TryAddCurrency("wood", 2f), Is.True);
             subscription.Dispose();
             currencies.RemoveCurrency("wood", 1f);
 
-            Assert.That(observed, Is.EqualTo(new[] { (3f, 3f), (5f, 5f) }));
-            Assert.That(wood.ValueRx.Value, Is.EqualTo(4f));
+            Assert.That(observed, Is.EqualTo(new[] { (5f, 5f, 5f) }));
+            Assert.That(wood.Balance, Is.EqualTo(4f));
             Assert.That(storage.Get<float>("save.wood"), Is.EqualTo(4f));
             Assert.That(storage.Writes, Is.EqualTo(new[] { ("save.wood", (object)5f), ("save.wood", (object)4f) }));
+        }
+
+        [Test]
+        public void ReopenedScreenReadsCurrentBalanceAndFiltersMessagesByWalletAndCurrency()
+        {
+            var storage = new MemorySaveService();
+            storage.Seed("save.gold", 100f);
+            var otherStorage = new MemorySaveService();
+            otherStorage.Seed("save.gold", 10f);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(storage, bus);
+            using var otherCurrencies = new CurrenciesController(otherStorage, bus);
+            var gold = currencies.GetCurrency("gold");
+            var otherGold = otherCurrencies.GetCurrency("gold");
+            var gems = currencies.GetCurrency("gems");
+            var published = new List<CurrencyBalanceChanged>();
+            using var audit = bus.Subscribe<CurrencyBalanceChanged>(published.Add);
+
+            void OpenScreen(Lifetime lifetime, List<float> shown)
+            {
+                shown.Add(gold.Balance);
+                bus.Subscribe<CurrencyBalanceChanged>(change =>
+                {
+                    if (change.OwnerId == gold.OwnerId && change.CurrencyId == gold.Id)
+                        shown.Add(gold.Balance);
+                }, lifetime);
+            }
+
+            var firstScreen = new List<float>();
+            using var firstLifetime = new Lifetime();
+            OpenScreen(firstLifetime, firstScreen);
+            Assert.That(firstScreen, Is.EqualTo(new[] { 100f }));
+            Assert.That(otherGold.TryAdd(1f), Is.True);
+            Assert.That(gems.TryAdd(2f), Is.True);
+            Assert.That(firstScreen, Is.EqualTo(new[] { 100f }));
+
+            Assert.That(gold.TrySpend(80f), Is.True);
+            Assert.That(gold.TrySpend(21f), Is.False);
+            firstLifetime.Dispose();
+            Assert.That(gold.TryAdd(5f), Is.True);
+
+            var secondScreen = new List<float>();
+            using var secondLifetime = new Lifetime();
+            OpenScreen(secondLifetime, secondScreen);
+            Assert.That(secondScreen, Is.EqualTo(new[] { 25f }));
+            Assert.That(gold.TryAdd(3f), Is.True);
+
+            Assert.That(firstScreen, Is.EqualTo(new[] { 100f, 20f }));
+            Assert.That(secondScreen, Is.EqualTo(new[] { 25f, 28f }));
+            Assert.That(published, Has.Count.EqualTo(5));
+            Assert.That(gold.OwnerId, Is.Not.EqualTo(otherGold.OwnerId));
+            Assert.That(published[0].OwnerId, Is.EqualTo(otherGold.OwnerId));
+            Assert.That(published[0].CurrencyId, Is.EqualTo("gold"));
+            Assert.That(published[1].OwnerId, Is.EqualTo(gems.OwnerId));
+            Assert.That(published[1].CurrencyId, Is.EqualTo("gems"));
+            Assert.That(storage.Get<float>("save.gold"), Is.EqualTo(28f));
+            Assert.That(otherStorage.Get<float>("save.gold"), Is.EqualTo(11f));
+        }
+
+        [Test]
+        public void NestedChangesPreserveMessageSnapshotsAndExposeTheLatestBalance()
+        {
+            var storage = new MemorySaveService();
+            storage.Seed("save.wood", 5f);
+            using var bus = new EventBus();
+            using var currencies = new CurrenciesController(storage, bus);
+            var wood = currencies.GetCurrency("wood");
+            var nestedChangeAccepted = false;
+
+            using var trigger = bus.Subscribe<CurrencyBalanceChanged>(change =>
+            {
+                if (change.Balance == 7f)
+                    nestedChangeAccepted = wood.TryAdd(2f);
+            });
+            var observed = new List<(float Published, float Current, float Staged)>();
+            using var subscription = bus.Subscribe<CurrencyBalanceChanged>(change =>
+                observed.Add((change.Balance, wood.Balance, storage.Get<float>("save.wood"))));
+
+            Assert.That(wood.TryAdd(2f), Is.True);
+
+            Assert.That(nestedChangeAccepted, Is.True);
+            Assert.That(observed, Is.EqualTo(new[] { (9f, 9f, 9f), (7f, 9f, 9f) }));
+            Assert.That(wood.Balance, Is.EqualTo(9f));
         }
     }
 }

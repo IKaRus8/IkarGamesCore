@@ -1,10 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using Core.Saves.Interfaces;
 using Core.Utilities.Tools.Logger;
+using Cysharp.Threading.Tasks;
 using Newtonsoft.Json;
-using UniRx;
 using UnityEngine;
 using Zenject;
 
@@ -17,7 +18,9 @@ namespace Core.Saves
         public const string FilePathId = "Core.Saves.FilePath";
 
         private readonly JsonSaveStore _store;
-        private readonly CompositeDisposable _subscriptions = new();
+        private readonly CancellationTokenSource _autosaveCancellation;
+        private readonly SaveApplicationPauseReceiver _pauseReceiver;
+        private bool _disposed;
 
         [Inject]
         private SaveService(List<JsonConverter> converters, [Inject(Id = FilePathId, Optional = true)] string filePath)
@@ -33,10 +36,9 @@ namespace Core.Saves
 
             if (Application.isPlaying)
             {
-                Observable.Interval(TimeSpan.FromSeconds(3), Scheduler.MainThreadIgnoreTimeScale)
-                    .Subscribe(_ => TryFlush()).AddTo(_subscriptions);
-                Observable.EveryApplicationPause().Where(paused => paused)
-                    .Subscribe(_ => TryFlush()).AddTo(_subscriptions);
+                _pauseReceiver = SaveApplicationPauseReceiver.Register(this);
+                _autosaveCancellation = new CancellationTokenSource();
+                RunAutosaveAsync(_autosaveCancellation.Token).Forget();
             }
         }
 
@@ -73,10 +75,35 @@ namespace Core.Saves
         /// <inheritdoc />
         public void Flush() => _store.Flush();
 
+        /// <summary>Останавливает автосохранение и записывает отложенные изменения. Ошибка записи передаётся вызывающему.</summary>
         public void Dispose()
         {
-            _subscriptions.Dispose();
+            if (_disposed)
+                return;
+
+            _disposed = true;
+            if (_pauseReceiver)
+                _pauseReceiver.Unregister(this);
+            _autosaveCancellation?.Cancel();
+            _autosaveCancellation?.Dispose();
             Flush();
+        }
+
+        private async UniTask RunAutosaveAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                while (!cancellationToken.IsCancellationRequested)
+                {
+                    await UniTask.Delay(TimeSpan.FromSeconds(3), DelayType.Realtime, cancellationToken: cancellationToken);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    TryFlush();
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // Завершение владельца отменяет ожидающую запись.
+            }
         }
 
         private sealed class OwnedTransaction : ISaveTransaction
@@ -97,7 +124,7 @@ namespace Core.Saves
                 _transaction.TryStage(key, stage, onAccepted, notify);
         }
 
-        private void TryFlush()
+        internal void TryFlush()
         {
             try
             {
@@ -105,7 +132,14 @@ namespace Core.Saves
             }
             catch (Exception exception)
             {
-                CustomLogger.LogError($"Save failed; retrying on the next interval. {exception}", this);
+                try
+                {
+                    CustomLogger.LogError($"Save failed; retrying on the next interval. {exception}", this);
+                }
+                catch
+                {
+                    // Ошибка журнала не должна прерывать автосохранение и доставку паузы другим владельцам.
+                }
             }
         }
     }

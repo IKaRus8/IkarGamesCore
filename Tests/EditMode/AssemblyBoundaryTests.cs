@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using Core.Currencies;
 using Core.Currencies.Interfaces;
 using Core.EffectSystem.Interfaces;
+using Core.Events;
 using Core.Events.Interfaces;
 using Core.Initialization.Interfaces;
 using Core.Inventory.Interfaces;
@@ -28,9 +29,9 @@ namespace Core.Tests.EditMode
     {
         private static readonly (Type Api, string Name, string[] AllowedReferences)[] DomainModules =
         {
-            (typeof(CustomLogger), "Core.Domain", new[] { "Newtonsoft.Json" }),
+            (typeof(IEventBus), "Core.Domain", new[] { "Newtonsoft.Json" }),
             (typeof(IResourceModel), "Core.Resources", Array.Empty<string>()),
-            (typeof(ICurrency), "Core.Currencies", new[] { "Core.Resources", "Core.Saves.Api" }),
+            (typeof(ICurrency), "Core.Currencies", new[] { "Core.Domain", "Core.Resources", "Core.Saves.Api" }),
             (typeof(IInventory), "Core.Inventory", new[] { "Core.Domain", "Core.Resources", "Core.Saves.Api" }),
             (typeof(ISaveService), "Core.Saves.Api", new[] { "Core.Domain" }),
             (typeof(JsonSaveStore), "Core.Saves.Json",
@@ -46,7 +47,7 @@ namespace Core.Tests.EditMode
         {
             (typeof(CoreInstaller), "Core"),
             (typeof(CurrencyTMPIconHelper), "Core.Currencies.Unity"),
-            (typeof(IEventBus), "Core.Events"),
+            (typeof(EventBusExtensions), "Core.Events"),
             (typeof(IProjectInitializer), "Core.Initialization"),
             (typeof(IPoolController<>), "Core.Pools"),
             (typeof(IResourceLoadService), "Core.ResourceLoader"),
@@ -60,6 +61,8 @@ namespace Core.Tests.EditMode
         public void DomainHasOnlyStandardLibraryAndJsonDependencies()
         {
             Assert.That(typeof(ChoiceReward).Assembly, Is.SameAs(typeof(IResourceModel).Assembly));
+            Assert.That(typeof(EventBus).Assembly, Is.SameAs(typeof(IEventBus).Assembly));
+            Assert.That(typeof(CustomLogger).Assembly, Is.SameAs(typeof(IEventBus).Assembly));
             foreach (var (api, name, allowedReferences) in DomainModules)
             {
                 var assembly = api.Assembly;

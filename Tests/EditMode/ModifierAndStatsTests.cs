@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using Core.Events;
 using Core.ModifierSystem;
 using NUnit.Framework;
 
@@ -42,9 +43,10 @@ namespace Core.Tests.EditMode
         [Test]
         public void ContributionsAreIsolatedByEntityAndSnapshotSurvivesRemoval()
         {
-            var modifiers = new ModifierSystem<TestStat>(IsPercentStat);
+            using var bus = new EventBus();
+            var modifiers = new ModifierSystem<TestStat>(IsPercentStat, bus);
             var changed = new List<StatModifierChanged<TestStat>>();
-            using var subscription = modifiers.SubscribeChanged(changed.Add);
+            using var subscription = bus.Subscribe<StatModifierChanged<TestStat>>(changed.Add);
             var item = new StatModifierModel<TestStat>("item", 3f, TestStat.Distance, ModifierOperation.AddFlat, ModifierSource.Item);
             var effect = new StatModifierModel<TestStat>("effect", 5f, TestStat.Distance, ModifierOperation.AddFlat, ModifierSource.Effect);
             Assert.That(modifiers.AddModifier("A", item).IsValid, Is.True);
@@ -75,10 +77,11 @@ namespace Core.Tests.EditMode
         [Test]
         public void IndependentlyDisposedSubscriptionsWithTheSameHandlerStopReceivingChanges()
         {
-            var modifiers = new ModifierSystem<TestStat>(IsPercentStat);
+            using var bus = new EventBus();
+            var modifiers = new ModifierSystem<TestStat>(IsPercentStat, bus);
             var changes = new List<StatModifierChanged<TestStat>>();
-            using var first = modifiers.SubscribeChanged(changes.Add);
-            using var second = modifiers.SubscribeChanged(changes.Add);
+            using var first = bus.Subscribe<StatModifierChanged<TestStat>>(changes.Add);
+            using var second = bus.Subscribe<StatModifierChanged<TestStat>>(changes.Add);
             var item = new StatModifierModel<TestStat>("item", 3f, TestStat.Distance, ModifierOperation.AddFlat, ModifierSource.Item);
 
             first.Dispose();
@@ -90,6 +93,40 @@ namespace Core.Tests.EditMode
             second.Dispose();
             Assert.That(modifiers.RemoveModifier("target", item.Id), Is.True);
             Assert.That(changes, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public void BulkRemovalPublishesCommittedChangesForTheMatchingOwnerAndEntity()
+        {
+            using var bus = new EventBus();
+            var modifiers = new ModifierSystem<TestStat>(IsPercentStat, bus);
+            var other = new ModifierSystem<TestStat>(IsPercentStat, bus);
+            var first = new StatModifierModel<TestStat>("a", 3f, TestStat.Distance, ModifierOperation.AddFlat, ModifierSource.Item);
+            var second = new StatModifierModel<TestStat>("b", 2f, TestStat.Distance, ModifierOperation.AddFlat, ModifierSource.Item);
+            modifiers.AddModifier("target", first);
+            modifiers.AddModifier("target", second);
+            modifiers.AddModifier("other-target", first);
+            other.AddModifier("target", first);
+            var changes = new List<(string ModifierId, ModifierChangeType ChangeType, float Value)>();
+            using var subscription = bus.Subscribe<StatModifierChanged<TestStat>>(change =>
+            {
+                if (change.OwnerId == modifiers.OwnerId && change.EntityId == "target")
+                {
+                    var value = modifiers.Calculate("target", TestStat.Distance, 10f);
+                    changes.Add((change.ModifierId, change.ChangeType, value));
+                }
+            });
+
+            other.RemoveModifier("target", first.Id);
+            modifiers.RemoveModifier("other-target", first.Id);
+            var removed = modifiers.RemoveModifiersBySource("target", ModifierSource.Item);
+
+            Assert.That(removed, Is.EqualTo(2));
+            Assert.That(changes, Is.EquivalentTo(new[]
+            {
+                (first.Id, ModifierChangeType.Removed, 10f),
+                (second.Id, ModifierChangeType.Removed, 10f)
+            }));
         }
 
         private static bool IsPercentStat(TestStat stat) => stat is TestStat.Humidity or TestStat.Slope;
