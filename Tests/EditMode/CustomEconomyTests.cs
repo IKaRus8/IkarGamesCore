@@ -24,6 +24,7 @@ namespace Core.Tests.EditMode
     {
         private const string WoodType = "Timber";
         private const string ToolType = "equipment.tool";
+        private const string ChoiceType = "choice";
         private const string WoodId = "wood";
         private const string ToolId = "hammer";
 
@@ -92,6 +93,258 @@ namespace Core.Tests.EditMode
             {
                 Directory.Delete(directory, recursive: true);
             }
+        }
+
+        [Test]
+        public void BuiltInPendingRewardsRoundTripAndClaimExactlyOnce()
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+            var file = Path.Combine(directory.FullName, "save.json");
+            try
+            {
+                const float ordinaryAmount = 3f;
+                var choice = new ChoiceReward(ChoiceType, new[] { Wood(5f), Wood(7f) });
+                string source;
+                (string Ordinary, string Choice) ids;
+                var saves = new JsonSaveStore(file);
+                using (var currencies = new CurrenciesController(saves))
+                {
+                    var inventory = new InventoryStore(saves);
+                    var pending = new PendingRewardService(inventory, saves);
+                    var wood = new WoodHandler(currencies);
+                    var rewards = new RewardService(new List<IRewardHandler> { wood }, pending, saves);
+                    var purchases = new PurchaseService(new PurchaseCostHandlers(new[] { wood }), rewards, pending, saves);
+                    var product = new Product("carpentry", new IResourceModel[] { Wood(ordinaryAmount), choice },
+                        new ResourcePrice(new[] { Wood(2f) }));
+                    currencies.AddCurrency(WoodId, 8f);
+
+                    var purchase = purchases.Buy(product);
+                    Assert.That(purchase.IsSuccess, Is.True);
+                    source = purchase.TransactionId;
+                    Assert.That(source, Is.Not.Empty);
+                    saves.Flush();
+
+                    ids = AssertPendingPurchase(pending, source);
+                    Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(6f));
+                }
+
+                var document = JObject.Parse(File.ReadAllText(file));
+                Assert.That((int)document["version"], Is.EqualTo(1));
+                var written = document["values"]["save.inventory"];
+                Assert.That(JToken.DeepEquals(written[ids.Ordinary], JObject.FromObject(
+                    new PendingReward(ids.Ordinary, source, Wood(ordinaryAmount)))), Is.True);
+                Assert.That(JToken.DeepEquals(written[ids.Choice], JObject.FromObject(
+                    new PendingReward(ids.Choice, source, choice))), Is.True);
+
+                saves = new JsonSaveStore(file);
+                using (var currencies = new CurrenciesController(saves))
+                {
+                    var pending = new PendingRewardService(new InventoryStore(saves), saves);
+                    var rewards = new RewardService(new List<IRewardHandler> { new WoodHandler(currencies) }, pending, saves);
+
+                    Assert.That(AssertPendingPurchase(pending, source), Is.EqualTo(ids));
+                    Assert.That(rewards.TryClaimReward(ids.Choice), Is.False);
+                    Assert.That(rewards.TryClaimReward(ids.Choice, 2), Is.False);
+                    Assert.That(rewards.TryClaimReward(ids.Choice, 1), Is.True);
+                    Assert.That(rewards.TryClaimReward(ids.Choice, 1), Is.False);
+                    Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(13f));
+                    Assert.That(pending.GetPendingRewards().Single().Id, Is.EqualTo(ids.Ordinary));
+                    Assert.That(rewards.TryClaimReward(ids.Ordinary), Is.True);
+                }
+
+                saves = new JsonSaveStore(file);
+                using var restoredCurrencies = new CurrenciesController(saves);
+                var restoredPending = new PendingRewardService(new InventoryStore(saves), saves);
+                var restoredRewards = new RewardService(new List<IRewardHandler> { new WoodHandler(restoredCurrencies) },
+                    restoredPending, saves);
+                Assert.That(restoredPending.GetPendingRewards(), Is.Empty);
+                Assert.That(restoredRewards.TryClaimReward(ids.Choice, 1), Is.False);
+                Assert.That(restoredRewards.TryClaimReward(ids.Ordinary), Is.False);
+                Assert.That(restoredCurrencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(16f));
+            }
+            finally
+            {
+                directory.Delete(recursive: true);
+            }
+        }
+
+        [Test]
+        public void ConsumerResourceConvertersRoundTripPendingRewardsAndChoiceOptions()
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+            try
+            {
+                var choiceReader = new DefaultShapeChoiceConverter();
+                var profiles = new (JsonConverter[] Converters, bool CompactChoice)[]
+                {
+                    (new JsonConverter[] { new CompactResourceConverter(false) }, false),
+                    (new JsonConverter[] { new CompactResourceConverter(true) }, true),
+                    (new JsonConverter[] { new CompactResourceConverter(false), choiceReader }, false)
+                };
+                var profileIndex = 0;
+                foreach (var profile in profiles)
+                {
+                    var file = Path.Combine(directory.FullName, $"save-{profileIndex++}.json");
+                    var saves = new JsonSaveStore(file, profile.Converters);
+                    var pending = new PendingRewardService(new InventoryStore(saves), saves);
+                    string ordinaryId = null;
+                    string choiceId = null;
+                    saves.StageBatch(() =>
+                    {
+                        ordinaryId = pending.Add(Wood(3f), "purchase");
+                        choiceId = pending.Add(new ChoiceReward(ChoiceType, new[] { Wood(5f), Wood(7f) }), "purchase");
+                    });
+                    saves.Flush();
+
+                    var written = JObject.Parse(File.ReadAllText(file))["values"]["save.inventory"];
+                    var ordinary = written[ordinaryId]["Reward"];
+                    Assert.That(ordinary["value"].Type, Is.EqualTo(JTokenType.Array));
+                    Assert.That(ordinary["Options"].Type, Is.EqualTo(JTokenType.Null));
+                    var choice = written[choiceId]["Reward"];
+                    var options = profile.CompactChoice ? choice[1] : choice["Options"];
+                    Assert.That(options.Select(option => option["value"].Type),
+                        Is.EqualTo(new[] { JTokenType.Array, JTokenType.Array }));
+
+                    Assert.That(AssertPendingPurchase(pending, "purchase"), Is.EqualTo((ordinaryId, choiceId)));
+                    saves = new JsonSaveStore(file, profile.Converters);
+                    pending = new PendingRewardService(new InventoryStore(saves), saves);
+                    Assert.That(AssertPendingPurchase(pending, "purchase"), Is.EqualTo((ordinaryId, choiceId)));
+                }
+
+                Assert.That(choiceReader.ReadCalls, Is.EqualTo(2));
+            }
+            finally
+            {
+                directory.Delete(recursive: true);
+            }
+        }
+
+        [Test]
+        public void ConsumerConverterRoundTripsNumericV2ItemsAndBothRewardKinds()
+        {
+            const string previous = @"{
+                ""version"": 1,
+                ""values"": {
+                    ""save.wood"": 8.0,
+                    ""save.inventory"": {
+                        ""hammer"": { ""id"": ""hammer"", ""kind"": ""booster"", ""amount"": 7 },
+                        ""ordinary"": {
+                            ""id"": ""ordinary"", ""kind"": ""reward"", ""source"": ""buy.1"",
+                            ""data"": { ""_type"": 1, ""_id"": ""wood"", ""_amount"": 3.0, ""Options"": null }
+                        },
+                        ""choice"": {
+                            ""id"": ""choice"", ""kind"": ""reward"", ""source"": ""buy.1"",
+                            ""data"": {
+                                ""_type"": 6, ""_id"": """", ""_amount"": 1.0,
+                                ""Options"": [
+                                    { ""_type"": 1, ""_id"": ""wood"", ""_amount"": 5.0 },
+                                    { ""_type"": 1, ""_id"": ""wood"", ""_amount"": 7.0 }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }";
+            var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+            var file = Path.Combine(directory.FullName, "save.json");
+            try
+            {
+                File.WriteAllText(file, previous);
+                var saves = new JsonSaveStore(file, new CustomItemConverter());
+                var inventory = new InventoryStore(saves);
+                Assert.That(inventory.TryGet<ToolItem>(ToolId, out var tool), Is.True);
+                Assert.That(tool.Amount, Is.EqualTo(7));
+                var pending = new PendingRewardService(inventory, saves);
+                Assert.That(AssertPendingPurchase(pending, "buy.1"), Is.EqualTo(("ordinary", "choice")));
+
+                inventory.Set(tool);
+                saves.Flush();
+                Assert.That(JToken.DeepEquals(JObject.Parse(File.ReadAllText(file)), JObject.Parse(previous)), Is.True);
+
+                saves = new JsonSaveStore(file, new CustomItemConverter());
+                inventory = new InventoryStore(saves);
+                pending = new PendingRewardService(inventory, saves);
+                using (var currencies = new CurrenciesController(saves))
+                {
+                    var rewards = CreateRewards(new WoodHandler(currencies), new ToolHandler(inventory), pending, saves);
+                    Assert.That(rewards.ClaimAll().Single().Id, Is.EqualTo("ordinary"));
+                    Assert.That(rewards.TryClaimReward("choice", 1), Is.True);
+                    Assert.That(rewards.TryClaimReward("choice", 1), Is.False);
+                }
+
+                saves = new JsonSaveStore(file, new CustomItemConverter());
+                inventory = new InventoryStore(saves);
+                Assert.That(inventory.TryGet<ToolItem>(ToolId, out tool), Is.True);
+                Assert.That(tool.Amount, Is.EqualTo(7));
+                Assert.That(new PendingRewardService(inventory, saves).GetPendingRewards(), Is.Empty);
+                Assert.That(saves.Get<float>("save.wood"), Is.EqualTo(18f));
+            }
+            finally
+            {
+                directory.Delete(recursive: true);
+            }
+        }
+
+        [Test]
+        public void BuiltInPendingRewardReaderRejectsForeignAndDamagedEntriesWithoutRewritingThem()
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+            var file = Path.Combine(directory.FullName, "save.json");
+            try
+            {
+                var foreign = JObject.FromObject(new PendingReward("claim", "purchase", Wood(3f)));
+                foreign["Type"] = ToolType;
+                var damagedEntry = JObject.FromObject(new PendingReward("claim", "purchase", Wood(3f)));
+                damagedEntry["Amount"] = 2;
+                var damagedChoice = JObject.FromObject(new PendingReward("claim", "purchase",
+                    new ChoiceReward(ChoiceType, new[] { Wood(5f), Wood(7f) })));
+                damagedChoice["Reward"]["Options"] = JValue.CreateNull();
+                var legacy = JObject.Parse(@"{ ""id"": ""claim"", ""kind"": ""reward"", ""source"": ""purchase"",
+                    ""data"": { ""_type"": 1, ""_id"": ""wood"", ""_amount"": 3.0 } }");
+
+                foreach (var item in new[] { foreign, damagedEntry, damagedChoice, legacy })
+                {
+                    var document = new JObject
+                    {
+                        ["version"] = 1,
+                        ["values"] = new JObject
+                        {
+                            ["save.inventory"] = new JObject { ["claim"] = item }
+                        }
+                    };
+                    var previous = document.ToString(Formatting.None);
+                    File.WriteAllText(file, previous);
+
+                    var saves = new JsonSaveStore(file);
+                    var pending = new PendingRewardService(new InventoryStore(saves), saves);
+                    Assert.Throws<JsonSerializationException>(() => pending.GetPendingRewards(), previous);
+                    saves.Flush();
+                    Assert.That(File.ReadAllText(file), Is.EqualTo(previous));
+                }
+            }
+            finally
+            {
+                directory.Delete(recursive: true);
+            }
+        }
+
+        private static (string Ordinary, string Choice) AssertPendingPurchase(PendingRewardService pending, string source)
+        {
+            var entries = pending.GetPendingRewards();
+            Assert.That(entries.Count, Is.EqualTo(2));
+            Assert.That(entries.Select(entry => (entry.Type, entry.Source, entry.Amount)),
+                Is.All.EqualTo((PendingReward.ResourceType, source, 1)));
+            var ordinary = entries.Single(entry => entry.Reward is not ChoiceReward);
+            Assert.That((ordinary.Reward.Type, ordinary.Reward.Id, ordinary.Reward.Amount),
+                Is.EqualTo((WoodType, WoodId, 3f)));
+            var choice = entries.Single(entry => entry.Reward is ChoiceReward);
+            Assert.That((choice.Reward.Type, choice.Reward.Id, choice.Reward.Amount), Is.EqualTo((ChoiceType, "", 1f)));
+            Assert.That(((ChoiceReward)choice.Reward).Options.Select(option => (option.Type, option.Id, option.Amount)),
+                Is.EqualTo(new[] { (WoodType, WoodId, 5f), (WoodType, WoodId, 7f) }));
+            Assert.That(ordinary.Id, Is.Not.Empty);
+            Assert.That(choice.Id, Is.Not.Empty);
+            Assert.That(choice.Id, Is.Not.EqualTo(ordinary.Id));
+            return (ordinary.Id, choice.Id);
         }
 
         [Test]
@@ -543,6 +796,62 @@ namespace Core.Tests.EditMode
             public override string Type => ToolType;
         }
 
+        private sealed class CompactResourceConverter : JsonConverter
+        {
+            private readonly bool _includeChoice;
+
+            public CompactResourceConverter(bool includeChoice) => _includeChoice = includeChoice;
+
+            public override bool CanConvert(Type objectType) => _includeChoice
+                ? typeof(IResourceModel).IsAssignableFrom(objectType)
+                : objectType == typeof(ResourceModel);
+
+            public override void WriteJson(JsonWriter writer, object value, JsonSerializer serializer)
+            {
+                var resource = (IResourceModel)value;
+                JToken data = resource is ChoiceReward choice
+                    ? new JArray(choice.Type, JArray.FromObject(choice.Options, serializer))
+                    : new JObject
+                    {
+                        ["value"] = new JArray(resource.Type, resource.Id, resource.Amount),
+                        ["Options"] = JValue.CreateNull()
+                    };
+                data.WriteTo(writer);
+            }
+
+            public override object ReadJson(JsonReader reader, Type objectType, object existingValue,
+                JsonSerializer serializer)
+            {
+                var token = JToken.Load(reader);
+                if (token is JArray choice)
+                    return new ChoiceReward((string)choice[0], choice[1].ToObject<ResourceModel[]>(serializer));
+
+                var data = (JArray)token["value"];
+                return new ResourceModel((string)data[0], (string)data[1], (float)data[2]);
+            }
+        }
+
+        private sealed class DefaultShapeChoiceConverter : JsonConverter<ChoiceReward>
+        {
+            public int ReadCalls { get; private set; }
+
+            public override bool CanWrite => false;
+
+            public override void WriteJson(JsonWriter writer, ChoiceReward value, JsonSerializer serializer) =>
+                throw new NotSupportedException();
+
+            public override ChoiceReward ReadJson(JsonReader reader, Type objectType, ChoiceReward existingValue,
+                bool hasExistingValue, JsonSerializer serializer)
+            {
+                if (objectType != typeof(ChoiceReward))
+                    throw new JsonSerializationException($"Unexpected target type {objectType}.");
+
+                ReadCalls++;
+                var data = JObject.Load(reader);
+                return new ChoiceReward((string)data["Type"], data["Options"].ToObject<ResourceModel[]>(serializer));
+            }
+        }
+
         private sealed class CustomItemConverter : JsonConverter<InventoryItem>
         {
             public override void WriteJson(JsonWriter writer, InventoryItem value, JsonSerializer serializer)
@@ -551,11 +860,17 @@ namespace Core.Tests.EditMode
                 switch (value)
                 {
                     case ToolItem tool:
+                        item["kind"] = "booster";
                         item["amount"] = tool.Amount;
                         break;
                     case PendingReward pending:
+                        item["kind"] = "reward";
                         item["source"] = pending.Source;
-                        item["reward"] = JObject.FromObject(pending.Reward, serializer);
+                        var reward = WriteResource(pending.Reward);
+                        reward["Options"] = pending.Reward is ChoiceReward choice
+                            ? new JArray(choice.Options.Select(WriteResource))
+                            : JValue.CreateNull();
+                        item["data"] = reward;
                         break;
                     default:
                         throw new JsonSerializationException($"Unsupported item {value.GetType()}.");
@@ -568,9 +883,40 @@ namespace Core.Tests.EditMode
             {
                 var item = JObject.Load(reader);
                 var id = (string)item["id"];
-                return item["reward"] is JObject reward
-                    ? new PendingReward(id, (string)item["source"], reward.ToObject<ResourceModel>(serializer))
-                    : new ToolItem(id, (int)item["amount"]);
+                return (string)item["kind"] switch
+                {
+                    "booster" => new ToolItem(id, (int)item["amount"]),
+                    "reward" => new PendingReward(id, (string)item["source"], ReadResource((JObject)item["data"])),
+                    _ => throw new JsonSerializationException("Unknown inventory item kind.")
+                };
+            }
+
+            private static JObject WriteResource(IResourceModel resource) => new()
+            {
+                ["_type"] = resource.Type switch
+                {
+                    WoodType => 1,
+                    ToolType => 5,
+                    ChoiceType => 6,
+                    _ => throw new JsonSerializationException($"Unknown resource type {resource.Type}.")
+                },
+                ["_id"] = resource.Id,
+                ["_amount"] = resource.Amount
+            };
+
+            private static IResourceModel ReadResource(JObject resource)
+            {
+                if (resource["_type"]?.Type != JTokenType.Integer)
+                    throw new JsonSerializationException("Missing numeric resource type.");
+
+                var type = (int)resource["_type"];
+                return type switch
+                {
+                    1 => new ResourceModel(WoodType, (string)resource["_id"], (float)resource["_amount"]),
+                    5 => new ResourceModel(ToolType, (string)resource["_id"], (float)resource["_amount"]),
+                    6 => new ChoiceReward(ChoiceType, ((JArray)resource["Options"]).Cast<JObject>().Select(ReadResource)),
+                    _ => throw new JsonSerializationException($"Unknown numeric resource type {type}.")
+                };
             }
         }
     }

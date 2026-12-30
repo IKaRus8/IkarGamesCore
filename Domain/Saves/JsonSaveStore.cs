@@ -1,5 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using Core.Inventory;
+using Core.Resources;
+using Core.Resources.Interfaces;
+using Core.Rewards;
 using Core.Saves.Interfaces;
 using Core.Utilities.Tools.Logger;
 using Newtonsoft.Json;
@@ -22,6 +27,7 @@ namespace Core.Saves
             _file = new JsonSaveFile(filePath);
             foreach (var converter in converters)
                 _serializer.Converters.Add(converter);
+            _serializer.Converters.Add(new PendingRewardReader());
         }
 
         /// <inheritdoc />
@@ -130,6 +136,79 @@ namespace Core.Saves
 
             CustomLogger.LogError($"SaveService.{operation} ignored: key is null or empty.");
             return false;
+        }
+
+        private sealed class PendingRewardReader : JsonConverter
+        {
+            public override bool CanConvert(Type objectType) => objectType == typeof(InventoryItem);
+
+            public override bool CanWrite => false;
+
+            public override void WriteJson(JsonWriter writer, object value, JsonSerializer serializer) =>
+                throw new NotSupportedException();
+
+            public override object ReadJson(JsonReader reader, Type objectType, object existingValue,
+                JsonSerializer serializer)
+            {
+                var item = JObject.Load(reader);
+                if (item[nameof(InventoryItem.Type)] is not JValue { Type: JTokenType.String } type ||
+                    !string.Equals((string)type, PendingReward.ResourceType, StringComparison.Ordinal))
+                    throw new JsonSerializationException("Unknown inventory item type. Register a converter for this item.");
+
+                if (item[nameof(InventoryItem.Id)] is not JValue { Type: JTokenType.String } id ||
+                    string.IsNullOrEmpty((string)id) ||
+                    item[nameof(PendingReward.Source)] is not JValue source ||
+                    source.Type is not (JTokenType.String or JTokenType.Null) ||
+                    item[nameof(ConsumableInventoryItem.Amount)] is not JValue { Type: JTokenType.Integer } amount ||
+                    (decimal)amount != 1)
+                    throw new JsonSerializationException("Invalid pending reward entry.");
+
+                return new PendingReward((string)id, (string)source,
+                    ReadReward(item[nameof(PendingReward.Reward)], serializer));
+            }
+
+            private static IResourceModel ReadReward(JToken token, JsonSerializer serializer)
+            {
+                var targetType = IsDefaultChoice(token) ? typeof(ChoiceReward) : typeof(ResourceModel);
+                var converter = serializer.Converters.FirstOrDefault(candidate => candidate.CanConvert(targetType));
+                if (converter?.CanRead == true)
+                    return token?.ToObject(targetType, serializer) as IResourceModel
+                        ?? throw new JsonSerializationException("Invalid pending reward resource.");
+
+
+                if (token is not JObject reward ||
+                    reward[nameof(ResourceModel.Type)] is not JValue { Type: JTokenType.String } type ||
+                    string.IsNullOrWhiteSpace((string)type) ||
+                    reward[nameof(ResourceModel.Id)] is not JValue id ||
+                    id.Type is not (JTokenType.String or JTokenType.Null) ||
+                    !IsResourceAmount(reward[nameof(ResourceModel.Amount)]))
+                    throw new JsonSerializationException("Invalid pending reward resource.");
+
+                var amount = (float)reward[nameof(ResourceModel.Amount)];
+                var options = reward[nameof(ChoiceReward.Options)];
+                if (options == null)
+                    return new ResourceModel((string)type, (string)id, amount);
+
+                if (options is not JArray choices || (string)id != string.Empty || amount != 1)
+                    throw new JsonSerializationException("Invalid pending reward choice.");
+
+                return new ChoiceReward((string)type,
+                    choices.Select(option => option.Type == JTokenType.Null ? null : ReadReward(option, serializer)));
+            }
+
+            private static bool IsDefaultChoice(JToken token) =>
+                token is JObject reward &&
+                reward[nameof(ChoiceReward.Options)] is JArray &&
+                reward[nameof(ResourceModel.Type)] is JValue { Type: JTokenType.String } type &&
+                !string.IsNullOrWhiteSpace((string)type) &&
+                reward[nameof(ResourceModel.Id)] is JValue { Type: JTokenType.String } id &&
+                (string)id == string.Empty &&
+                reward[nameof(ResourceModel.Amount)] is JValue { Type: JTokenType.Integer or JTokenType.Float } amount &&
+                (double)amount == 1;
+
+            private static bool IsResourceAmount(JToken amount) =>
+                amount?.Type is JTokenType.Integer or JTokenType.Float ||
+                amount?.Type == JTokenType.String && (string)amount is "NaN" or "Infinity" or "-Infinity";
         }
     }
 }
