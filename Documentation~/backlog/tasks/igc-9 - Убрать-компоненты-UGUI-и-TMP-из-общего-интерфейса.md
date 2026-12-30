@@ -1,9 +1,10 @@
 ---
 id: IGC-9
 title: Убрать компоненты UGUI и TMP из общего интерфейса
-status: Backlog
+status: In Progress
 assignee: []
 created_date: '2026-12-30T14:07:00Z'
+updated_date: '2026-12-30T20:17:00Z'
 labels: []
 dependencies:
   - IGC-6
