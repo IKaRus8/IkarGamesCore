@@ -1,0 +1,137 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.AddressableAssets;
+using UnityEditor.AddressableAssets.Settings;
+using UnityEditor.Build.Reporting;
+using UnityEditor.Compilation;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using PackageInfo = UnityEditor.PackageManager.PackageInfo;
+
+public static class CoreIntegrationChecks
+{
+    private const string CorePackage = "com.ikargames.core";
+    private const string CoreTests = "Core.Tests.EditMode";
+    private const string ScenePath = "Assets/CoreIntegration.unity";
+    private const string PayloadPath = "Assets/CoreIntegrationPayload.txt";
+    private const string DOTweenPath = "Assets/Plugins/DOTween/DOTween.dll";
+
+    public static void VerifyImport()
+    {
+        Require(Application.unityVersion == "6000.7.1f1", $"Unexpected Unity version: {Application.unityVersion}");
+        Require(EditorUserBuildSettings.activeBuildTarget == BuildTarget.StandaloneWindows64,
+            "Run the Editor with -buildTarget Win64.");
+        Require(!EditorUtility.scriptCompilationFailed, "Editor script compilation failed.");
+        var manifest = JsonUtility.FromJson<ProjectManifest>(File.ReadAllText("Packages/manifest.json"));
+        bool withTestables = manifest.testables?.Contains(CorePackage) == true;
+        var editorAssemblies = CompilationPipeline.GetAssemblies(AssembliesType.Editor);
+        var playerAssemblies = CompilationPipeline.GetAssemblies(AssembliesType.Player);
+        VerifyAssemblies(editorAssemblies, AssembliesType.Editor, withTestables);
+        VerifyAssemblies(playerAssemblies, AssembliesType.Player, false);
+
+        var settings = AddressableAssetSettingsDefaultObject.GetSettings(true);
+        Require(settings != null && settings.DefaultGroup != null, "Addressables settings or default group are missing.");
+        if (!File.Exists(PayloadPath))
+        {
+            File.WriteAllText(PayloadPath, "IkarGames Core integration");
+            AssetDatabase.ImportAsset(PayloadPath, ImportAssetOptions.ForceSynchronousImport);
+        }
+
+        string guid = AssetDatabase.AssetPathToGUID(PayloadPath);
+        Require(!string.IsNullOrEmpty(guid), "Addressables payload was not imported.");
+        settings.CreateOrMoveEntry(guid, settings.DefaultGroup).address = "core-integration-payload";
+        AssetDatabase.SaveAssets();
+
+        var packages = PackageInfo.GetAllRegisteredPackages().OrderBy(package => package.name, StringComparer.Ordinal).ToArray();
+        Require(packages.Count(package => package.name == CorePackage) == 1, "Expected one registered Core package.");
+        File.WriteAllLines("Artifacts/registered-packages.tsv", new[] { "name\tversion\tsource\tpackageId\tresolvedPath" }
+            .Concat(packages.Select(package =>
+                $"{package.name}\t{package.version}\t{package.source}\t{package.packageId}\t{package.resolvedPath}")));
+        WriteAssemblies("editor-assemblies", editorAssemblies);
+        WriteAssemblies("player-assemblies", playerAssemblies);
+        File.WriteAllText("Artifacts/import.txt", $"Unity {Application.unityVersion}; Core testables={withTestables}");
+    }
+
+    public static void BuildPlayer()
+    {
+        VerifyImport();
+        if (!File.Exists(ScenePath))
+        {
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            Require(EditorSceneManager.SaveScene(scene, ScenePath), "Could not save the integration scene.");
+        }
+
+        AddressableAssetSettings.BuildPlayerContent(out var addressablesResult);
+        Require(addressablesResult != null && string.IsNullOrEmpty(addressablesResult.Error),
+            $"Addressables build failed: {addressablesResult?.Error}");
+        const string playerPath = "Artifacts/Player/CoreIntegration.exe";
+        Directory.CreateDirectory(Path.GetDirectoryName(playerPath));
+        BuildReport report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+        {
+            scenes = new[] { ScenePath },
+            locationPathName = playerPath,
+            target = BuildTarget.StandaloneWindows64,
+            options = BuildOptions.None
+        });
+        var summary = report.summary;
+        File.WriteAllText("Artifacts/player-build.txt",
+            $"{summary.result}; errors={summary.totalErrors}; warnings={summary.totalWarnings}; output={summary.outputPath}");
+        Require(summary.result == BuildResult.Succeeded && summary.totalErrors == 0 && File.Exists(playerPath),
+            $"Player build failed: {summary.result} ({summary.totalErrors} errors).");
+    }
+
+    private static void VerifyAssemblies(Assembly[] assemblies, AssembliesType target, bool expectCoreTests)
+    {
+        var names = assemblies.Select(assembly => assembly.name).ToHashSet(StringComparer.Ordinal);
+        Require(names.Contains(CoreTests) == expectCoreTests,
+            $"Unexpected {target} assembly state for {CoreTests}; expected present={expectCoreTests}.");
+        foreach (string required in new[] { "Core", "Core.Domain", "Zenject" })
+        {
+            Require(names.Contains(required), $"{required} must compile for {target}.");
+        }
+
+        if (Directory.Exists(Path.GetDirectoryName(DOTweenPath)))
+        {
+            var core = assemblies.Single(assembly => assembly.name == "Core");
+            string dotween = Path.GetFullPath(DOTweenPath);
+            Require(core.compiledAssemblyReferences.Any(reference =>
+                    string.Equals(Path.GetFullPath(reference), dotween, StringComparison.OrdinalIgnoreCase)),
+                $"Core must reference {DOTweenPath} for {target}.");
+            Require(names.Contains("DOTween.Modules"), $"DOTween.Modules must compile for {target}.");
+        }
+    }
+
+    private static void WriteAssemblies(string name, Assembly[] assemblies)
+    {
+        var lines = new List<string>
+        {
+            "name\tasmdef\tassemblyReferences\tcompiledReferences"
+        };
+        foreach (var assembly in assemblies.OrderBy(assembly => assembly.name, StringComparer.Ordinal))
+        {
+            string asmdef = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assembly.name);
+            string references = string.Join(",", assembly.assemblyReferences.Select(reference => reference.name));
+            string binaries = string.Join(",", assembly.compiledAssemblyReferences.Select(path => Path.GetFileName(path)));
+            lines.Add($"{assembly.name}\t{asmdef}\t{references}\t{binaries}");
+        }
+
+        File.WriteAllLines($"Artifacts/{name}.tsv", lines);
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition)
+        {
+            throw new InvalidOperationException(message);
+        }
+    }
+
+    [Serializable]
+    private sealed class ProjectManifest
+    {
+        public string[] testables = Array.Empty<string>();
+    }
+}
