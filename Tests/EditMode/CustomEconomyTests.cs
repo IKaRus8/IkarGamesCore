@@ -57,8 +57,9 @@ namespace Core.Tests.EditMode
 
                     var purchase = purchases.Buy(product);
                     Assert.That(purchase.IsSuccess, Is.True);
-                    Assert.That(wood.ReserveCalls, Is.EqualTo(2));
-                    Assert.That(tool.ReserveCalls, Is.EqualTo(2));
+                    Assert.That(wood.BalanceChecks, Is.EqualTo(2));
+                    Assert.That(wood.SpendCalls, Is.EqualTo(1));
+                    Assert.That(tool.ResolveCalls, Is.EqualTo(2));
                     var reward = pending.GetPendingRewards().Single();
                     Assert.That(reward.Source, Is.EqualTo(purchase.TransactionId));
                     Assert.That(reward.Type, Is.EqualTo(PendingReward.ResourceType));
@@ -419,7 +420,8 @@ namespace Core.Tests.EditMode
             Assert.That(purchases.Check(product).Reason, Is.EqualTo(PurchaseResultReason.NotEnoughResources));
             Assert.That(purchases.Buy(product).Reason, Is.EqualTo(PurchaseResultReason.NotEnoughResources));
             Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(float.MaxValue));
-            Assert.That(wood.ReserveCalls, Is.EqualTo(2));
+            Assert.That(wood.BalanceChecks, Is.EqualTo(2));
+            Assert.That(wood.SpendCalls, Is.Zero);
             Assert.That(pending.GetPendingRewards(), Is.Empty);
             Assert.That(saves.Writes, Is.Empty);
         }
@@ -453,7 +455,8 @@ namespace Core.Tests.EditMode
         [TestCase(4f)]
         public void InvalidSourceRowsOrTotalsRejectBeforeAnyBalanceChecks(float toolAmount)
         {
-            var saves = new MemorySaveService();
+            var reads = new List<string>();
+            var saves = new MemorySaveService { OnRead = reads.Add };
             using var currencies = new CurrenciesController(saves);
             var inventory = new InventoryStore(saves);
             var pending = new PendingRewardService(inventory, saves);
@@ -468,7 +471,9 @@ namespace Core.Tests.EditMode
             var result = purchases.Buy(product);
             Assert.That(result.Reason, Is.EqualTo(PurchaseResultReason.InvalidCost));
             Assert.That(result.ResourceId, Is.EqualTo(ToolId));
-            Assert.That(wood.ReserveCalls + tool.ReserveCalls, Is.Zero);
+            Assert.That(wood.BalanceChecks, Is.Zero);
+            Assert.That(wood.SpendCalls, Is.Zero);
+            Assert.That(reads, Is.Empty);
             Assert.That(saves.Writes, Is.Empty);
         }
 
@@ -503,7 +508,8 @@ namespace Core.Tests.EditMode
                 Assert.That(result.ResourceId, Is.EqualTo("oak"));
             }
 
-            Assert.That(wood.ReserveCalls + tool.ReserveCalls, Is.Zero);
+            Assert.That(wood.BalanceChecks + tool.ResolveCalls, Is.Zero);
+            Assert.That(wood.SpendCalls, Is.Zero);
             Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(8));
             Assert.That(pending.GetPendingRewards(), Is.Empty);
             Assert.That(saves.Writes, Is.Empty);
@@ -549,7 +555,8 @@ namespace Core.Tests.EditMode
             var invalidChoice = new ChoiceReward(" ", new[] { Wood(2) });
             Assert.That(purchases.Buy(new Product("carpentry", new[] { invalidChoice }, price)).Reason,
                 Is.EqualTo(PurchaseResultReason.UnsupportedReward));
-            Assert.That(wood.ReserveCalls, Is.Zero);
+            Assert.That(wood.BalanceChecks, Is.Zero);
+            Assert.That(wood.SpendCalls, Is.Zero);
             Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(8));
             Assert.That(pending.GetPendingRewards(), Is.Empty);
             Assert.That(saves.Writes, Is.Empty);
@@ -583,7 +590,8 @@ namespace Core.Tests.EditMode
 
             Assert.That(purchase.IsSuccess, Is.True);
             Assert.That(reward.Type, Is.Empty);
-            Assert.That(wood.ReserveCalls, Is.EqualTo(1));
+            Assert.That(wood.BalanceChecks, Is.EqualTo(1));
+            Assert.That(wood.SpendCalls, Is.EqualTo(1));
             Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(6f));
             var entry = pending.GetPendingRewards().Single();
             Assert.That(entry.Source, Is.EqualTo(purchase.TransactionId));
@@ -592,7 +600,8 @@ namespace Core.Tests.EditMode
             Assert.That(rewards.TryClaimReward(entry.Id), Is.False);
             Assert.That(pending.GetPendingRewards(), Is.Empty);
             Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(9f));
-            Assert.That(wood.ReserveCalls, Is.EqualTo(1));
+            Assert.That(wood.BalanceChecks, Is.EqualTo(1));
+            Assert.That(wood.SpendCalls, Is.EqualTo(1));
         }
 
         [TestCase(false)]
@@ -715,26 +724,23 @@ namespace Core.Tests.EditMode
 
         private sealed class WoodHandler : IPurchaseCostHandler, IRewardHandler
         {
-            private readonly CurrenciesController _currencies;
+            private readonly PurchaseWalletProbe _currencies;
 
             public WoodHandler(CurrenciesController currencies, string supportedType = WoodType)
             {
-                _currencies = currencies;
+                _currencies = new PurchaseWalletProbe(currencies);
                 SupportedTypes = new[] { supportedType };
             }
 
             public IEnumerable<string> SupportedTypes { get; }
-            public int ReserveCalls { get; private set; }
+            public int BalanceChecks => _currencies.Checks.Count;
+            public int SpendCalls => _currencies.Spends.Count;
             public Action AfterCheckReward { get; set; }
             public Action BeforeApplyReward { get; set; }
 
             public bool IsValidCost(IResourceModel cost) => cost.Id == WoodId;
 
-            public bool TryReserve(IResourceModel cost, PurchaseReservation reservation)
-            {
-                ReserveCalls++;
-                return _currencies.TryReserveSpend(cost.Id, cost.Amount, reservation.Currencies);
-            }
+            public PurchaseSource Resolve(string type, string id) => PurchaseSource.Currency(_currencies, id);
 
             public RewardAvailability CheckReward(IResourceModel reward, Func<string, bool> isAssigned = null)
             {
@@ -758,16 +764,15 @@ namespace Core.Tests.EditMode
 
             public ToolHandler(IInventory inventory) => _inventory = inventory;
             public IEnumerable<string> SupportedTypes { get; } = new[] { ToolType };
-            public int ReserveCalls { get; private set; }
+            public int ResolveCalls { get; private set; }
 
             public bool IsValidCost(IResourceModel cost) =>
                 cost.Id == ToolId && cost.Amount is >= 1 and <= 6 && cost.Amount % 1 == 0;
 
-            public bool TryReserve(IResourceModel cost, PurchaseReservation reservation)
+            public PurchaseSource Resolve(string type, string id)
             {
-                ReserveCalls++;
-                return _inventory.TryGet<ToolItem>(cost.Id, out _) &&
-                       reservation.TryConsume(_inventory, cost.Id, (int)cost.Amount);
+                ResolveCalls++;
+                return PurchaseSource.Item<ToolItem>(_inventory, id, type);
             }
 
             public RewardAvailability CheckReward(IResourceModel reward, Func<string, bool> isAssigned = null) =>

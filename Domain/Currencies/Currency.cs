@@ -8,7 +8,6 @@ namespace Core.Currencies
     {
         private readonly Balance _balance;
         private readonly Action<float> _stageValue;
-        private bool _reserved;
 
         public string Id { get; }
         public IReadOnlyValue<float> ValueRx => _balance;
@@ -88,34 +87,22 @@ namespace Core.Currencies
             if (amount == Math.Truncate(amount))
                 return error == 0d;
 
-            return error <= amount * ResourceModel.FractionalAmountRelativeTolerance;
+            return ResourceAmount.IsWithinFractionalTolerance(error, amount);
         }
 
         private void SetBalance(float value)
         {
             if (_balance.Value.Equals(value))
                 return;
-            if (_reserved)
-                throw new InvalidOperationException("Cannot change a wallet while its purchase is in progress.");
 
             _stageValue?.Invoke(value);
             _balance.SetValue(value);
             _balance.Publish(value);
         }
 
-        internal void BeginReservation()
-        {
-            if (_reserved)
-                throw new InvalidOperationException("The wallet already has an active purchase.");
+        internal void AcceptBalance(float value) => _balance.SetValue(value);
 
-            _reserved = true;
-        }
-
-        internal void CompleteReservation(float value) => _balance.SetValue(value);
-
-        internal void PublishReservedBalance(float value, Action<Exception> onError) => _balance.Publish(value, onError);
-
-        internal void ReleaseReservation() => _reserved = false;
+        internal void NotifyAcceptedBalance(float value, Action<Exception> onError) => _balance.Publish(value, onError);
 
         private sealed class Balance : IReadOnlyValue<float>
         {

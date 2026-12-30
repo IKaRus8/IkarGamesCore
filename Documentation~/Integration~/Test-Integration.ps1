@@ -106,27 +106,104 @@ foreach ($package in $locked.GetEnumerator()) {
     }
 }
 
-$assemblyPaths = @('Core.asmdef', 'Domain/Core.Domain.asmdef')
-if ($manifest.testables -ccontains $coreName) {
-    $assemblyPaths += 'Tests/EditMode/Core.Tests.EditMode.asmdef'
+$v2AssemblyPaths = @(
+    'Core.asmdef',
+    'Domain/Core.Domain.asmdef',
+    'FolderStructureGenerator/FolderStructureGenerator.asmdef',
+    'FolderStructureGenerator/Editor/FolderStructureGenerator.Editor.asmdef',
+    'Tests/EditMode/Core.Tests.EditMode.asmdef'
+)
+$modularAssemblyPaths = @(
+    'Currencies/Core.Currencies.Unity.asmdef',
+    'Domain/Currencies/Core.Currencies.asmdef',
+    'Domain/EffectSystem/Core.EffectSystem.asmdef',
+    'Domain/Inventory/Core.Inventory.asmdef',
+    'Domain/ModifierSystem/Core.ModifierSystem.asmdef',
+    'Domain/Purchase/Core.Purchase.asmdef',
+    'Domain/Resources/Core.Resources.asmdef',
+    'Domain/Rewards/Core.Rewards.asmdef',
+    'Domain/Saves/Core.Saves.Json.asmdef',
+    'Domain/Saves/Interfaces/Core.Saves.Api.asmdef',
+    'Events/Core.Events.asmdef',
+    'Initialization/Core.Initialization.asmdef',
+    'Pools/Core.Pools.asmdef',
+    'ResourceLoader/Core.ResourceLoader.asmdef',
+    'Saves/Core.Saves.Unity.asmdef',
+    'ScreenManager/Core.ScreenManager.asmdef',
+    'UI/Core.UI.asmdef',
+    'Utilities/Core.Utilities.asmdef'
+)
+$testAssemblyPath = 'Tests/EditMode/Core.Tests.EditMode.asmdef'
+$editorAssemblyPath = 'FolderStructureGenerator/Editor/FolderStructureGenerator.Editor.asmdef'
+$withTestables = $manifest.testables -ccontains $coreName
+$actualPaths = @(Get-ChildItem -LiteralPath $corePackage.resolvedPath -Filter '*.asmdef' -File -Recurse |
+    ForEach-Object { [IO.Path]::GetRelativePath($corePackage.resolvedPath, $_.FullName).Replace('\', '/') })
+$assemblyPaths = $v2AssemblyPaths
+if (@($actualPaths | Where-Object { $_ -cnotin $v2AssemblyPaths }).Count -gt 0) {
+    $assemblyPaths += $modularAssemblyPaths
 }
-$assemblyGraph = Import-Csv -LiteralPath (Join-Path $ProjectPath 'Artifacts/editor-assemblies.tsv') -Delimiter ([char]9)
-foreach ($relativePath in $assemblyPaths) {
-    $assemblyDefinition = Get-Content -LiteralPath (Join-Path $corePackage.resolvedPath $relativePath) -Raw | ConvertFrom-Json
-    $assembly = $assemblyGraph | Where-Object name -CEQ $assemblyDefinition.name
-    if (!$assembly -or $assembly.asmdef -cne "Packages/$coreName/$relativePath") {
-        throw "Unity did not compile $relativePath from the registered Core package."
-    }
-    foreach ($reference in $assemblyDefinition.references) {
-        if ($reference -cnotin ($assembly.assemblyReferences -split ',')) {
-            throw "The compiled $($assembly.name) graph is missing assembly $reference."
+$missingPaths = @($assemblyPaths | Where-Object { $_ -cnotin $actualPaths })
+$unexpectedPaths = @($actualPaths | Where-Object { $_ -cnotin $assemblyPaths })
+if ($missingPaths.Count -gt 0 -or $unexpectedPaths.Count -gt 0) {
+    throw "Core package assembly definitions: missing [$($missingPaths -join ', ')]; unexpected [$($unexpectedPaths -join ', ')]."
+}
+
+foreach ($target in 'editor', 'player') {
+    $assemblyGraph = Import-Csv -LiteralPath (Join-Path $ProjectPath "Artifacts/$target-assemblies.tsv") -Delimiter ([char]9)
+    $expectedPaths = @($assemblyPaths | Where-Object {
+        ($_ -cne $testAssemblyPath -or ($target -eq 'editor' -and $withTestables)) -and
+        ($_ -cne $editorAssemblyPath -or $target -eq 'editor')
+    })
+    $expectedNames = @($expectedPaths | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
+    $expectedAssetPaths = @($expectedPaths | ForEach-Object { "Packages/$coreName/$_" })
+    foreach ($assembly in $assemblyGraph) {
+        if ($assembly.name -cmatch '^Core(\.|$)' -or $assembly.asmdef -clike "Packages/$coreName/*") {
+            if ($assembly.name -cnotin $expectedNames -or $assembly.asmdef -cnotin $expectedAssetPaths) {
+                throw "$target unexpectedly includes $($assembly.name) at $($assembly.asmdef)."
+            }
         }
     }
-    foreach ($reference in $assemblyDefinition.precompiledReferences) {
-        if ($reference -cnotin ($assembly.compiledReferences -split ',')) {
-            throw "The compiled $($assembly.name) graph is missing plug-in $reference."
+
+    foreach ($relativePath in $expectedPaths) {
+        $assemblyDefinition = Get-Content -LiteralPath (Join-Path $corePackage.resolvedPath $relativePath) -Raw | ConvertFrom-Json
+        $expectedName = [IO.Path]::GetFileNameWithoutExtension($relativePath)
+        if ($assemblyDefinition.name -cne $expectedName) {
+            throw "$relativePath must declare the $expectedName assembly."
+        }
+        $matchesForAssembly = @($assemblyGraph | Where-Object name -CEQ $expectedName)
+        if ($matchesForAssembly.Count -ne 1 -or $matchesForAssembly[0].asmdef -cne "Packages/$coreName/$relativePath") {
+            throw "Unity did not compile $relativePath from the registered Core package for $target."
+        }
+
+        $assembly = $matchesForAssembly[0]
+        $actualReferences = $assembly.assemblyReferences -split ','
+        $actualBinaries = $assembly.compiledReferences -split ','
+        foreach ($reference in $assemblyDefinition.references) {
+            if ($reference -cnotin $actualReferences) {
+                throw "The $target $($assembly.name) graph is missing assembly $reference."
+            }
+        }
+        foreach ($reference in $assemblyDefinition.precompiledReferences) {
+            if ($reference -cnotin $actualBinaries) {
+                throw "The $target $($assembly.name) graph is missing plug-in $reference."
+            }
+        }
+        foreach ($reference in $actualReferences) {
+            if ($reference -cmatch '^Core(\.|$)' -and $reference -cnotin $assemblyDefinition.references) {
+                throw "The $target $($assembly.name) graph has an undeclared Core dependency: $reference."
+            }
+        }
+
+        if ($relativePath.StartsWith('Domain/', [StringComparison]::Ordinal)) {
+            if (!$assemblyDefinition.noEngineReferences -or !$assemblyDefinition.overrideReferences) {
+                throw "$relativePath must disable Unity engine references and opt in to precompiled references."
+            }
+            $engineReferences = @($actualBinaries | Where-Object { $_ -cmatch '^UnityEngine\.|^UnityEditor(?:\.dll$|\..+Module\.dll$)' })
+            if ($engineReferences.Count -ne 0) {
+                throw "The $target $($assembly.name) graph references Unity: $($engineReferences -join ', ')."
+            }
         }
     }
 }
 
-"Verified $($manifest.dependencies.Count) project roots, $($packageManifest.dependencies.Count) direct Core dependencies, $($locked.Count) locked packages and $($assemblyPaths.Count) compiled Core assembly definitions."
+"Verified $($manifest.dependencies.Count) project roots, $($packageManifest.dependencies.Count) direct Core dependencies, $($locked.Count) locked packages and $($assemblyPaths.Count) Core assembly definitions against the Editor and Player graphs."

@@ -1,0 +1,20 @@
+{
+    "name": "Core.Pools",
+    "rootNamespace": "",
+    "references": [
+        "Core.Domain",
+        "Core.ResourceLoader",
+        "UniTask",
+        "Unity.Addressables",
+        "Zenject"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

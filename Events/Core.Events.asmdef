@@ -1,0 +1,17 @@
+{
+    "name": "Core.Events",
+    "rootNamespace": "",
+    "references": [
+        "Core.ResourceLoader",
+        "Zenject"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

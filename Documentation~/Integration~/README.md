@@ -60,13 +60,13 @@ if ($LASTEXITCODE -ne 0) { throw "Ошибка сборки Player: $player" }
 
 Сохраните `editmode.xml` и `editmode.log`. Режим `-TestResults` сравнивает регистрозависимые полные имена в XML, включая параметры `[TestCase]`. Все ожидаемые случаи должны завершиться со статусом `Passed`. Пропущенные, лишние и повторные имена приводят к ошибке.
 
-- Для текущего checkout оставьте `$core = @{}`. Пример проверит **116 случаев**, объединив [85 исходных имён](v2-expected-editmode.txt) и [31 случай экономики IGC-1–4](economy-editmode.txt).
+- Для текущего checkout оставьте `$core = @{}`. Пример проверит [85 исходных имён v2](v2-expected-editmode.txt) и все имена из [дополнительного списка текущей ветки](economy-editmode.txt).
 - Для опубликованного v2.0.0 задайте `CoreGitRevision` с SHA из инструкции выше. Для этой ревизии пример передаёт только `-TestResults` и проверяет **85 исходных случаев**.
 
 Для повторной проверки готового XML выберите команду, соответствующую ревизии отчёта.
 
 ```powershell
-# Текущий checkout, 116 случаев
+# Текущий checkout, 85 исходных случаев и дополнительные из списка
 & $verify -TestResults "$withTests\editmode.xml" -ExpectedCases $economyCases
 
 # Опубликованный v2.0.0, 85 случаев
@@ -77,16 +77,24 @@ if ($LASTEXITCODE -ne 0) { throw "Ошибка сборки Player: $player" }
 
 `BuildPlayer` собирает контент Addressables и Windows Player. Результат сборки записывается в `Artifacts/player-build.txt`, исполняемый файл находится в `Artifacts/Player/CoreIntegration.exe`. Сохраните `player.log` и отчёт сборки.
 
+## Модульный граф текущей ветки
+
+Проверка Unity и `Test-Integration.ps1 -ProjectPath` сопоставляют все пути asmdef в установленном пакете с полным профилем. У v2 пять определений. У модульной ветки 23 определения, включая 10 доменных и 10 Unity-сборок Core, две сборки генератора папок и одну тестовую. К модульному профилю относится любой пакет с путями сверх списка v2. Лишние или недостающие определения приводят к ошибке. [Список модулей](../../README.md#assembly-references)
+
+`VerifyImport` проверяет графы Editor и Player, наличие собранных DLL в Editor и отсутствие ссылок доменных модулей на движок и сборки вне домена. `Test-Integration.ps1 -ProjectPath` сверяет входящие в пакет asmdef, их прямые ссылки и явные DLL с выгрузкой Unity. Сборки только для Editor и `Core.Tests.EditMode` отсутствуют в графе Player. `Core.ScreenManager` напрямую ссылается на `Core.ResourceLoader` и `Unity.Addressables`. Зависимость `Core.UI` от Zenject представлена подключаемой DLL `Zenject-usage.dll`. [Сборка экранов](../../ScreenManager/Core.ScreenManager.asmdef) · [Сборка UI](../../UI/Core.UI.asmdef)
+
 ## Граф установки v2
+
+Пять определений опубликованного v2 соответствуют сборкам `Core` и `Core.Domain`, двум сборкам генератора папок и `Core.Tests.EditMode`. Тестовая сборка доступна в Editor при `testables`.
 
 В манифесте потребителя напрямую указаны `com.ikargames.core` и `com.unity.modules.audio` 1.0.0. Режим `-WithTestables` добавляет `com.unity.test-framework` 1.9.0 и `com.ikargames.core` в `testables`. Zenject и DOTween лежат в `Assets/Plugins` потребителя и проверяются отдельно от UPM. В профиле Player проверьте отсутствие прямой записи Test Framework и `testables` в манифесте. Test Framework может оставаться в lock-файле как транзитивная зависимость Addressables.
 
 | Источник | Прямые зависимости |
 | --- | --- |
-| [Манифест пакета](../../package.json) | UniTask 2.5.11 и UniRx 7.1.0 через OpenUPM. Addressables 4.2.0, Newtonsoft.Json 3.2.2, UGUI 2.7.0 и модули Unity `physics2d`, `uielements`, `unitywebrequestwww` версии 1.0.0. |
-| [Core.asmdef](../../Core.asmdef) | `Core.Domain`, `UnityEngine.UI`, `Unity.TextMeshPro`, `UniRx`, `UniTask`, `Unity.ResourceManager`, `Unity.Addressables`, `UniTask.Addressables`, `Zenject`. Ссылку на `DOTween.dll` Unity даёт как на импортированный плагин. |
-| [Core.Domain.asmdef](../../Domain/Core.Domain.asmdef) | Стандартная библиотека и `Newtonsoft.Json.dll`. Ссылки на движок отключены. |
-| [Core.Tests.EditMode.asmdef](../../Tests/EditMode/Core.Tests.EditMode.asmdef) | Только Editor с `UNITY_INCLUDE_TESTS`. Ссылки на `Core.Domain`, `Core`, `FolderStructureGenerator`, `UniRx`, `UniTask`, `Unity.Addressables`, `UnityEngine.UI`, `Unity.TextMeshPro`, `Unity.ResourceManager`, `Zenject`, `UnityEngine.TestRunner`, `UnityEditor.TestRunner`, `Newtonsoft.Json.dll` и `nunit.framework.dll`. |
+| [Манифест пакета v2](https://github.com/IKaRus8/IkarGamesCore/blob/735ad18655499e67014bf8aa2067f405855ab6f5/package.json) | UniTask 2.5.11 и UniRx 7.1.0 через OpenUPM. Addressables 4.2.0, Newtonsoft.Json 3.2.2, UGUI 2.7.0 и модули Unity `physics2d`, `uielements`, `unitywebrequestwww` версии 1.0.0. |
+| [Core.asmdef](https://github.com/IKaRus8/IkarGamesCore/blob/735ad18655499e67014bf8aa2067f405855ab6f5/Core.asmdef) | `Core.Domain`, `UnityEngine.UI`, `Unity.TextMeshPro`, `UniRx`, `UniTask`, `Unity.ResourceManager`, `Unity.Addressables`, `UniTask.Addressables`, `Zenject`. Ссылку на `DOTween.dll` Unity даёт как на импортированный плагин. |
+| [Core.Domain.asmdef](https://github.com/IKaRus8/IkarGamesCore/blob/735ad18655499e67014bf8aa2067f405855ab6f5/Domain/Core.Domain.asmdef) | Стандартная библиотека и `Newtonsoft.Json.dll`. Ссылки на движок отключены. |
+| [Core.Tests.EditMode.asmdef](https://github.com/IKaRus8/IkarGamesCore/blob/735ad18655499e67014bf8aa2067f405855ab6f5/Tests/EditMode/Core.Tests.EditMode.asmdef) | Только Editor с `UNITY_INCLUDE_TESTS`. Ссылки на `Core.Domain`, `Core`, `FolderStructureGenerator`, `UniRx`, `UniTask`, `Unity.Addressables`, `UnityEngine.UI`, `Unity.TextMeshPro`, `Unity.ResourceManager`, `Zenject`, `UnityEngine.TestRunner`, `UnityEditor.TestRunner`, `Newtonsoft.Json.dll` и `nunit.framework.dll`. |
 
 В `packages-lock.json` корневые зависимости проекта имеют `depth: 0`, прямые зависимости Core в чистом проекте начинаются с `depth: 1`. Сверяйте `source`, версии, `dependencies` и SHA для Git-подключения. В логе импорта также проверяйте, что тестовая сборка доступна в тестовом профиле. В прежнем Consumer с `testables` наблюдались следующие рёбра графа. Имена встроенных модулей во всех строках этой таблицы приведены без префикса `com.unity.modules.`.
 
@@ -97,6 +105,8 @@ if ($LASTEXITCODE -ne 0) { throw "Ошибка сборки Player: $player" }
 | UGUI 2.7.0 | `ui` и `imgui`. Сборки `UnityEngine.UI` и `Unity.TextMeshPro` входят в UGUI, отдельной записи TMP в этом lock нет. |
 | `uielements` | `ui`, `imgui`, `jsonserialize`, `hierarchycore`, `physics`, `animation` и `accessibility`. |
 | `physics2d` и `unitywebrequestwww` | Первый требует `physicscore2d`. Второй требует `unitywebrequest`, `unitywebrequestassetbundle`, `unitywebrequestaudio`, `audio`, `assetbundle` и `imageconversion`. `unitywebrequestassetbundle` зависит от `assetbundle` и `unitywebrequest`, `unitywebrequestaudio` от `unitywebrequest` и `audio`. |
+
+## Проверка сокращённых зависимостей C10
 
 В C10 повторите проверки на кандидате без UniRx, UGUI/TMP и DOTween. Проверьте отдельно `physics2d` и `unitywebrequestwww`, включая оставшиеся пути к ним в lock и потребителей их API. Для UniTask 2.5.11 проверьте импорт `UniTask.TextMeshPro` и `UniTask.DOTween` без соответствующих пакетов и плагинов, для Zenject проверьте конфигурацию без UniRx. `uielements` и его зависимости остаются в графе. Для локального кандидата передайте `-CorePath` и опустите `-DOTweenPath`. Тогда генератор пропустит копирование DOTween и прямую запись модуля Audio.
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Core.Saves;
 using Core.Saves.Interfaces;
 
 namespace Core.Tests.EditMode
@@ -8,10 +9,14 @@ namespace Core.Tests.EditMode
     {
         private readonly Dictionary<string, object> _saved = new();
         private Dictionary<string, object> _pending = new();
+        private Dictionary<string, object> _prepared;
         private List<(string Key, object Value)> _isolatedWrites;
         private int _batchDepth;
+        private readonly SaveTransaction _transaction = new();
 
-        public bool IsPreparingChanges => _isolatedWrites != null;
+        public bool IsPreparingChanges => _transaction.IsRunning;
+
+        private Dictionary<string, object> CurrentValues => _prepared ?? _pending;
 
         public List<(string Key, object Value)> Writes { get; } = new();
         public Action<string> OnRead { get; set; }
@@ -21,16 +26,17 @@ namespace Core.Tests.EditMode
 
         public void Seed<T>(string key, T value) => _saved[key] = value;
 
-        public T Get<T>(string key, T defaultValue = default)
+        public T Get<T>(string key, T defaultValue = default, bool includePreparedChanges = true)
         {
             OnRead?.Invoke(key);
-            return _pending.TryGetValue(key, out var value) || _saved.TryGetValue(key, out value)
+            var values = includePreparedChanges ? CurrentValues : _pending;
+            return values.TryGetValue(key, out var value) || _saved.TryGetValue(key, out value)
                 ? (T)value : defaultValue;
         }
 
         public void Set<T>(string key, T value)
         {
-            _pending[key] = value;
+            CurrentValues[key] = value;
             if (_isolatedWrites != null)
             {
                 _isolatedWrites.Add((key, value));
@@ -41,7 +47,7 @@ namespace Core.Tests.EditMode
             OnWrite?.Invoke(key);
         }
 
-        public bool Exists(string key) => _pending.ContainsKey(key) || _saved.ContainsKey(key);
+        public bool Exists(string key) => CurrentValues.ContainsKey(key) || _saved.ContainsKey(key);
 
         public void Delete(string key)
         {
@@ -70,39 +76,38 @@ namespace Core.Tests.EditMode
             }
         }
 
-        public bool TryStage(Func<bool> prepare)
-        {
-            if (_isolatedWrites != null)
-                throw new InvalidOperationException("An isolated preparation is already open.");
+        public bool TryStage(Func<ISaveTransaction, bool> prepare) =>
+            _transaction.TryStage(this, prepare, Isolate);
 
-            var previous = _pending;
-            _pending = new Dictionary<string, object>(previous);
+        private bool Isolate(Func<bool> prepare)
+        {
+            _prepared = new Dictionary<string, object>(_pending);
             _isolatedWrites = new List<(string Key, object Value)>();
-            var accepted = false;
             try
             {
-                accepted = prepare();
-                if (accepted)
-                    Writes.AddRange(_isolatedWrites);
-                return accepted;
+                if (!prepare())
+                    return false;
+
+                Writes.AddRange(_isolatedWrites);
+                _pending = _prepared;
+                return true;
             }
             finally
             {
-                if (!accepted)
-                    _pending = previous;
+                _prepared = null;
                 _isolatedWrites = null;
             }
         }
 
         private void EnsureCanDelete()
         {
-            if (_isolatedWrites != null)
+            if (IsPreparingChanges)
                 throw new InvalidOperationException("Cannot delete saved values during isolated preparation.");
         }
 
         public void Flush()
         {
-            if (_batchDepth != 0 || _isolatedWrites != null)
+            if (_batchDepth != 0 || IsPreparingChanges)
             {
                 return;
             }

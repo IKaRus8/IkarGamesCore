@@ -1,0 +1,23 @@
+{
+    "name": "Core.Saves.Unity",
+    "rootNamespace": "",
+    "references": [
+        "Core.Domain",
+        "Core.Saves.Api",
+        "Core.Saves.Json",
+        "UniRx",
+        "Zenject"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "Newtonsoft.Json.dll",
+        "Zenject-usage.dll"
+    ],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

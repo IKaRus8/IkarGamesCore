@@ -3,7 +3,7 @@ using Core.Resources.Interfaces;
 
 namespace Core.Purchase.Interfaces
 {
-    /// <summary>Проверяет формат и резервирует одну строку цены.</summary>
+    /// <summary>Проверяет формат строки цены и определяет источник списания.</summary>
     public interface IPurchaseCostHandler
     {
         /// <summary>Непустые идентификаторы видов ресурсов, которые можно потратить через этот обработчик.</summary>
@@ -13,11 +13,10 @@ namespace Core.Purchase.Interfaces
         bool IsValidCost(IResourceModel cost);
 
         /// <summary>
-        /// Резервирует всю сумму по текущему подготовленному остатку. Возвращает false при нехватке.
-        /// Метод вызывается при проверке и покупке. Для кошелька, инвентаря и собственного ключа
-        /// используйте переданный резерв. Прямые изменения ресурсов, уведомления и другие внешние
-        /// эффекты во время подготовки нарушают контракт.
+        /// Возвращает источник списания для строки цены. Алиасы одного ресурса должны указывать
+        /// один источник. Метод используется при проверке формата и не читает остатки,
+        /// не изменяет состояние и не отправляет уведомления.
         /// </summary>
-        bool TryReserve(IResourceModel cost, PurchaseReservation reservation);
+        PurchaseSource Resolve(string type, string id);
     }
 }

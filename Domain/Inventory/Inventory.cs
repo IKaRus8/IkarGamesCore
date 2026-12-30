@@ -9,6 +9,7 @@ namespace Core.Inventory
 {
     public class Inventory : IInventory
     {
+        private const string SaveKey = "save.inventory";
         private readonly ISaveService _saveService;
 
         public IReadOnlyDictionary<string, InventoryItem> Items => LoadItems();
@@ -53,11 +54,7 @@ namespace Core.Inventory
 
         public bool TryConsume(string id, int amount = 1)
         {
-            if (string.IsNullOrEmpty(id) || amount <= 0)
-                return false;
-
-            var items = LoadItems();
-            if (!items.TryGetValue(id, out var item) || item is not ConsumableInventoryItem stack || stack.Amount < amount)
+            if (!TryGetConsumable(id, amount, out var items, out var stack))
                 return false;
 
             var updated = new Dictionary<string, InventoryItem>(items, items.Comparer);
@@ -71,10 +68,23 @@ namespace Core.Inventory
             return true;
         }
 
-        internal void EnsureSaveService(ISaveService saves)
+        /// <inheritdoc />
+        public bool CanConsume(string id, int amount) => TryGetConsumable(id, amount, out _, out _);
+
+        /// <inheritdoc />
+        public bool Uses(ISaveService saves) => ReferenceEquals(_saveService, saves);
+
+        private bool TryGetConsumable(string id, int amount, out Dictionary<string, InventoryItem> items,
+            out ConsumableInventoryItem stack)
         {
-            if (!ReferenceEquals(_saveService, saves))
-                throw new ArgumentException("Purchase and inventory must use the same save service.", nameof(saves));
+            items = null;
+            stack = null;
+            if (string.IsNullOrEmpty(id) || amount <= 0)
+                return false;
+
+            items = LoadItems();
+            stack = items.TryGetValue(id, out var item) ? item as ConsumableInventoryItem : null;
+            return stack != null && stack.Amount >= amount;
         }
 
         public IReadOnlyCollection<TItem> GetAll<TItem>() where TItem : InventoryItem
@@ -105,12 +115,12 @@ namespace Core.Inventory
 
         private Dictionary<string, InventoryItem> LoadItems()
         {
-            return _saveService.Get(ISaveService.InventoryKey, new Dictionary<string, InventoryItem>());
+            return _saveService.Get(SaveKey, new Dictionary<string, InventoryItem>());
         }
 
         private void SaveItems(Dictionary<string, InventoryItem> items)
         {
-            _saveService.Set(ISaveService.InventoryKey, items);
+            _saveService.Set(SaveKey, items);
         }
     }
 }

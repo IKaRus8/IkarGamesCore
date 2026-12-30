@@ -10,13 +10,14 @@ namespace Core.Purchase
     /// <summary>Цена в ресурсах. Для бесплатной покупки передают пустой список.</summary>
     public sealed class ResourcePrice : IPrice
     {
-        /// <summary>Суммы по типу и ID ресурса в порядке первого появления.</summary>
+        /// <summary>
+        /// Суммы по типу и ID ресурса в порядке первого появления. Если сумму хотя бы одной группы
+        /// невозможно представить с допустимой точностью, остаются все исходные строки в исходном порядке.
+        /// </summary>
         public IReadOnlyList<IResourceModel> Cost { get; }
 
         /// <summary>Неизменяемые исходные строки, сохранённые для проверки формата до оплаты.</summary>
         internal IReadOnlyList<IResourceModel> SourceRows { get; }
-
-        internal IResourceModel UnrepresentableCost { get; }
 
         public ResourcePrice(IReadOnlyList<IResourceModel> cost)
         {
@@ -54,19 +55,22 @@ namespace Core.Purchase
                 }
             }
 
+            SourceRows = Array.AsReadOnly(sourceRows);
             for (var index = 0; index < rows.Count; index++)
             {
                 if (!grouped.TryGetValue(index, out var group))
                     continue;
 
-                var row = rows[index];
                 if (!group.TryGetAmount(out var amount))
-                    UnrepresentableCost ??= row;
+                {
+                    Cost = SourceRows;
+                    return;
+                }
 
+                var row = rows[index];
                 rows[index] = new ResourceModel(row.Type, row.Id, amount);
             }
 
-            SourceRows = Array.AsReadOnly(sourceRows);
             Cost = rows.AsReadOnly();
         }
 
@@ -75,7 +79,7 @@ namespace Core.Purchase
             cost != null && !string.IsNullOrWhiteSpace(cost.Type) && !string.IsNullOrWhiteSpace(cost.Id) &&
             float.IsFinite(cost.Amount) && cost.Amount > 0;
 
-        private readonly struct GroupAmount
+        internal readonly struct GroupAmount
         {
             private static readonly double FloatQuantum = Math.Pow(2d, -149);
             private readonly BigInteger _units;
@@ -103,7 +107,7 @@ namespace Core.Purchase
                 var error = BigInteger.Abs(ToUnits(amount) - _units);
                 return _isWhole
                     ? error.IsZero
-                    : (double)error <= (double)ToUnits(_smallest) * ResourceModel.FractionalAmountRelativeTolerance;
+                    : ResourceAmount.IsWithinFractionalTolerance((double)error, (double)ToUnits(_smallest));
             }
 
             private static bool IsWhole(float amount) => amount == Math.Truncate(amount);

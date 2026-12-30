@@ -18,10 +18,15 @@ namespace Core.Saves
         private readonly JsonSaveFile _file;
         private readonly JsonSerializer _serializer = new() { DateParseHandling = DateParseHandling.None };
         private Dictionary<string, object> _pending = new();
+        private Dictionary<string, object> _prepared;
         private Dictionary<string, object> _writing;
         private int _batchDepth;
+        private readonly SaveTransaction _transaction = new();
+
         /// <inheritdoc />
-        public bool IsPreparingChanges { get; private set; }
+        public bool IsPreparingChanges => _transaction.IsRunning;
+
+        private Dictionary<string, object> CurrentValues => _prepared ?? _pending;
 
         /// <summary>Открывает сохранение по указанному пути с конвертерами потребителя.</summary>
         public JsonSaveStore(string filePath, params JsonConverter[] converters)
@@ -33,12 +38,13 @@ namespace Core.Saves
         }
 
         /// <inheritdoc />
-        public T Get<T>(string key, T defaultValue = default)
+        public T Get<T>(string key, T defaultValue = default, bool includePreparedChanges = true)
         {
             if (!IsValidKey(key, nameof(Get)))
                 return defaultValue;
 
-            if (_pending.TryGetValue(key, out var value) ||
+            var values = includePreparedChanges ? CurrentValues : _pending;
+            if (values.TryGetValue(key, out var value) ||
                 (_writing != null && _writing.TryGetValue(key, out value)))
                 return (T)value;
 
@@ -49,13 +55,13 @@ namespace Core.Saves
         public void Set<T>(string key, T value)
         {
             if (IsValidKey(key, nameof(Set)))
-                _pending[key] = value;
+                CurrentValues[key] = value;
         }
 
         /// <inheritdoc />
         public bool Exists(string key) =>
             IsValidKey(key, nameof(Exists)) &&
-            (_pending.ContainsKey(key) || _writing?.ContainsKey(key) == true || _file.Values.ContainsKey(key));
+            (CurrentValues.ContainsKey(key) || _writing?.ContainsKey(key) == true || _file.Values.ContainsKey(key));
 
         /// <inheritdoc />
         public void Delete(string key)
@@ -102,25 +108,28 @@ namespace Core.Saves
         }
 
         /// <inheritdoc />
-        public bool TryStage(Func<bool> prepare)
+        public bool TryStage(Func<ISaveTransaction, bool> prepare)
         {
-            if (IsPreparingChanges || _writing != null)
-                throw new InvalidOperationException("Cannot prepare isolated changes during preparation or serialization.");
+            if (_writing != null)
+                throw new InvalidOperationException("Cannot prepare isolated changes during serialization.");
 
-            var previous = _pending;
-            _pending = new Dictionary<string, object>(previous);
-            IsPreparingChanges = true;
-            var accepted = false;
+            return _transaction.TryStage(this, prepare, Isolate);
+        }
+
+        private bool Isolate(Func<bool> prepare)
+        {
+            _prepared = new Dictionary<string, object>(_pending);
             try
             {
-                accepted = prepare();
-                return accepted;
+                if (!prepare())
+                    return false;
+
+                _pending = _prepared;
+                return true;
             }
             finally
             {
-                if (!accepted)
-                    _pending = previous;
-                IsPreparingChanges = false;
+                _prepared = null;
             }
         }
 

@@ -1,17 +1,33 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
+using Core.Currencies;
+using Core.Currencies.Interfaces;
+using Core.Inventory;
+using Core.Resources;
+using Core.Rewards;
 using Core.Saves;
 using Core.Saves.Interfaces;
+using Core.Utilities.Tools.Logger;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
+using UniRx;
+using InventoryStore = Core.Inventory.Inventory;
 using Zenject;
 
 namespace Core.Tests.EditMode
 {
     public sealed class SaveServiceTests
     {
+        public enum StoreKind
+        {
+            Memory,
+            Json,
+            Unity
+        }
+
         private string _directory;
         private string _file;
 
@@ -188,6 +204,407 @@ namespace Core.Tests.EditMode
             using var reopened = new SaveService(_file);
             Assert.That(reopened.Get<int>("level"), Is.EqualTo(2));
             Assert.That(reopened.Get<int>("gold"), Is.EqualTo(7));
+        }
+
+        [Test]
+        public void UnitySaveTransactionUsesWrapperAndUpdatesEveryBalanceBeforeNotifying()
+        {
+            using var saves = new SaveService(_file);
+            using var currencies = new CurrenciesController(saves);
+            saves.Set("save.gold", 10f);
+            saves.Set("save.gems", 8f);
+            var gold = currencies.GetCurrency("gold");
+            var gems = currencies.GetCurrency("gems");
+            ISaveTransaction captured = null;
+            var observed = new List<(string Name, float Gold, float Gems, int Reward, bool TokenActive)>();
+
+            void Observe(string name)
+            {
+                if (captured != null)
+                    observed.Add((name, gold.ValueRx.Value, gems.ValueRx.Value,
+                        saves.Get<int>("reward"), captured.IsActiveFor(saves)));
+            }
+
+            using var goldSubscription = gold.ValueRx.Subscribe(_ => Observe("gold"));
+            using var gemsSubscription = gems.ValueRx.Subscribe(_ => Observe("gems"));
+            Assert.That(saves.TryStage(token =>
+            {
+                captured = token;
+                Assert.That(token.IsActiveFor(saves), Is.True);
+                Assert.That(currencies.TrySpend("gold", 3f, token), Is.True);
+                Assert.That(currencies.TrySpend("gems", 2f, token), Is.True);
+                saves.Set("reward", 1);
+                Assert.That(gold.ValueRx.Value, Is.EqualTo(10f));
+                Assert.That(gems.ValueRx.Value, Is.EqualTo(8f));
+                Assert.That(observed, Is.Empty);
+                return true;
+            }), Is.True);
+
+            Assert.That(captured.IsActiveFor(saves), Is.False);
+            Assert.That(observed, Is.EquivalentTo(new[]
+            {
+                ("gold", 7f, 6f, 1, false),
+                ("gems", 7f, 6f, 1, false)
+            }));
+            saves.Flush();
+            saves.Flush();
+            Assert.That(observed, Has.Count.EqualTo(2));
+
+            using var reopened = new SaveService(_file);
+            Assert.That(reopened.Get<float>("save.gold"), Is.EqualTo(7f));
+            Assert.That(reopened.Get<float>("save.gems"), Is.EqualTo(6f));
+            Assert.That(reopened.Get<int>("reward"), Is.EqualTo(1));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RejectedOrThrowingPreparationClosesTokenAndRestoresPendingValues(bool throws)
+        {
+            var saves = new MemorySaveService();
+            saves.Set("save.gold", 10f);
+            saves.Set("reward", 1);
+            using var currencies = new CurrenciesController(saves);
+            var gold = currencies.GetCurrency("gold");
+            var observed = new List<float>();
+            using var subscription = gold.ValueRx.Subscribe(observed.Add);
+            ISaveTransaction captured = null;
+
+            bool Prepare(ISaveTransaction token)
+            {
+                captured = token;
+                Assert.That(currencies.TrySpend("gold", 3f, token), Is.True);
+                saves.Set("reward", 2);
+                if (throws)
+                    throw new InvalidOperationException("Preparation failed.");
+                return false;
+            }
+
+            if (throws)
+                Assert.Throws<InvalidOperationException>(() => saves.TryStage(Prepare));
+            else
+                Assert.That(saves.TryStage(Prepare), Is.False);
+
+            Assert.That(captured.IsActiveFor(saves), Is.False);
+            Assert.That(saves.IsPreparingChanges, Is.False);
+            Assert.That(saves.Get<int>("reward"), Is.EqualTo(1));
+            Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(10f));
+            Assert.That(saves.Writes, Has.Count.EqualTo(2));
+            Assert.That(observed, Is.EqualTo(new[] { 10f }));
+
+            Assert.That(saves.TryStage(token =>
+            {
+                Assert.That(currencies.TrySpend("gold", 3f, captured), Is.False);
+                return currencies.TrySpend("gold", 2f, token);
+            }), Is.True);
+            Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(8f));
+            Assert.That(observed, Is.EqualTo(new[] { 10f, 8f }));
+        }
+
+        [TestCase(StoreKind.Memory, false,
+            TestName = nameof(LateStageRefusalOrExceptionKeepsBothColdWalletsAtAcceptedBalance) + "(Memory,False)")]
+        [TestCase(StoreKind.Memory, true,
+            TestName = nameof(LateStageRefusalOrExceptionKeepsBothColdWalletsAtAcceptedBalance) + "(Memory,True)")]
+        [TestCase(StoreKind.Json, false,
+            TestName = nameof(LateStageRefusalOrExceptionKeepsBothColdWalletsAtAcceptedBalance) + "(Json,False)")]
+        [TestCase(StoreKind.Json, true,
+            TestName = nameof(LateStageRefusalOrExceptionKeepsBothColdWalletsAtAcceptedBalance) + "(Json,True)")]
+        [TestCase(StoreKind.Unity, false,
+            TestName = nameof(LateStageRefusalOrExceptionKeepsBothColdWalletsAtAcceptedBalance) + "(Unity,False)")]
+        [TestCase(StoreKind.Unity, true,
+            TestName = nameof(LateStageRefusalOrExceptionKeepsBothColdWalletsAtAcceptedBalance) + "(Unity,True)")]
+        public void LateStageRefusalOrExceptionKeepsBothColdWalletsAtAcceptedBalance(StoreKind store, bool throws)
+        {
+            var saves = OpenSaveService(store);
+            using var disposal = saves as IDisposable;
+            saves.Set("save.gold", 10f);
+            using var currencies = new CurrenciesController(saves);
+            using var otherCurrencies = new CurrenciesController(saves);
+            ICurrency wallet = null;
+            ICurrency otherWallet = null;
+
+            bool ReadWalletsThenReject()
+            {
+                Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(4f));
+                wallet = currencies.GetCurrency("gold");
+                otherWallet = otherCurrencies.GetCurrency("gold");
+                Assert.That(wallet.ValueRx.Value, Is.EqualTo(10f));
+                Assert.That(otherWallet.ValueRx.Value, Is.EqualTo(10f));
+                if (throws)
+                    throw new InvalidOperationException("The last change failed.");
+
+                return false;
+            }
+
+            bool Prepare(ISaveTransaction token)
+            {
+                Assert.That(currencies.TrySpend("gold", 6f, token), Is.True);
+                return token.TryStage("late", ReadWalletsThenReject, () => { }, _ => { });
+            }
+
+            if (throws)
+                Assert.Throws<InvalidOperationException>(() => saves.TryStage(Prepare));
+            else
+                Assert.That(saves.TryStage(Prepare), Is.False);
+
+            Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(10f));
+            Assert.That(currencies.GetCurrency("gold"), Is.SameAs(wallet));
+            Assert.That(otherCurrencies.GetCurrency("gold"), Is.SameAs(otherWallet));
+            Assert.That(wallet.ValueRx.Value, Is.EqualTo(10f));
+            Assert.That(otherWallet.ValueRx.Value, Is.EqualTo(10f));
+            Assert.That(wallet.TryAdd(2f), Is.True);
+            Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(12f));
+        }
+
+        [TestCase(StoreKind.Memory,
+            TestName = nameof(AcceptedStageUpdatesWalletFirstReadDuringPreparationAndAllowsTopUp) + "(Memory)")]
+        [TestCase(StoreKind.Json,
+            TestName = nameof(AcceptedStageUpdatesWalletFirstReadDuringPreparationAndAllowsTopUp) + "(Json)")]
+        [TestCase(StoreKind.Unity,
+            TestName = nameof(AcceptedStageUpdatesWalletFirstReadDuringPreparationAndAllowsTopUp) + "(Unity)")]
+        public void AcceptedStageUpdatesWalletFirstReadDuringPreparationAndAllowsTopUp(StoreKind store)
+        {
+            var saves = OpenSaveService(store);
+            using var disposal = saves as IDisposable;
+            saves.Set("save.gold", 10f);
+            using var currencies = new CurrenciesController(saves);
+            ICurrency wallet = null;
+
+            bool ReadWallet()
+            {
+                Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(4f));
+                wallet = currencies.GetCurrency("gold");
+                Assert.That(wallet.ValueRx.Value, Is.EqualTo(10f));
+                return true;
+            }
+
+            Assert.That(saves.TryStage(token =>
+            {
+                Assert.That(currencies.TrySpend("gold", 6f, token), Is.True);
+                return token.TryStage("late", ReadWallet, () => { }, _ => { });
+            }), Is.True);
+
+            Assert.That(currencies.GetCurrency("gold"), Is.SameAs(wallet));
+            Assert.That(wallet.ValueRx.Value, Is.EqualTo(4f));
+            Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(4f));
+            Assert.That(wallet.TryAdd(2f), Is.True);
+            Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(6f));
+        }
+
+        private ISaveService OpenSaveService(StoreKind store) => store switch
+        {
+            StoreKind.Memory => new MemorySaveService(),
+            StoreKind.Json => new JsonSaveStore(_file),
+            StoreKind.Unity => new SaveService(_file),
+            _ => throw new ArgumentOutOfRangeException(nameof(store), store, null)
+        };
+
+        [Test]
+        public void OpenTransactionRejectsForeignTokenAndDuplicateWalletSpend()
+        {
+            var saves = new MemorySaveService();
+            var foreign = new MemorySaveService();
+            saves.Seed("save.gold", 10f);
+            foreign.Seed("save.gold", 10f);
+            using var currencies = new CurrenciesController(saves);
+            using var secondController = new CurrenciesController(saves);
+            using var foreignCurrencies = new CurrenciesController(foreign);
+
+            Assert.That(saves.TryStage(token =>
+            {
+                Assert.That(foreign.TryStage(otherToken =>
+                {
+                    Assert.That(currencies.TrySpend("gold", 4f, otherToken), Is.False);
+                    Assert.That(foreignCurrencies.TrySpend("gold", 4f, token), Is.False);
+                    return false;
+                }), Is.False);
+
+                Assert.That(currencies.TrySpend("gold", 4f, token), Is.True);
+                Assert.That(currencies.TrySpend("gold", 2f, token), Is.False);
+                Assert.That(secondController.TrySpend("gold", 2f, token), Is.False);
+                return true;
+            }), Is.True);
+
+            Assert.That(saves.Writes, Is.EqualTo(new[] { ("save.gold", (object)6f) }));
+            Assert.That(foreign.Writes, Is.Empty);
+            Assert.That(currencies.GetCurrency("gold").ValueRx.Value, Is.EqualTo(6f));
+            Assert.That(foreignCurrencies.GetCurrency("gold").ValueRx.Value, Is.EqualTo(10f));
+        }
+
+        [Test]
+        public void PreparationAndDeliveryBlockReentryAndDirectWalletChanges()
+        {
+            var saves = new MemorySaveService();
+            saves.Seed("save.gold", 10f);
+            using var currencies = new CurrenciesController(saves);
+            var gold = currencies.GetCurrency("gold");
+            var nestedRejected = false;
+            var directRejected = false;
+            using var subscription = gold.ValueRx.Subscribe(value =>
+            {
+                if (value == 10f)
+                    return;
+
+                try { saves.TryStage(_ => true); }
+                catch (InvalidOperationException) { nestedRejected = true; }
+                try { gold.TrySpend(1f); }
+                catch (InvalidOperationException) { directRejected = true; }
+            });
+
+            Assert.That(saves.TryStage(token =>
+            {
+                Assert.Throws<InvalidOperationException>(() => saves.TryStage(_ => true));
+                Assert.Throws<InvalidOperationException>(() => gold.TryAdd(1f));
+                Assert.Throws<InvalidOperationException>(() => gold.TrySpend(1f));
+                return currencies.TrySpend("gold", 3f, token);
+            }), Is.True);
+
+            Assert.That(nestedRejected, Is.True);
+            Assert.That(directRejected, Is.True);
+            Assert.That(gold.ValueRx.Value, Is.EqualTo(7f));
+            Assert.That(saves.Writes, Is.EqualTo(new[] { ("save.gold", (object)7f) }));
+            subscription.Dispose();
+
+            Assert.That(gold.TrySpend(1f), Is.True);
+            Assert.That(saves.TryStage(_ => true), Is.True);
+            Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(6f));
+        }
+
+        [Test]
+        public void DisposingControllerDuringPreparationRejectsAllTransactionChanges()
+        {
+            var saves = new MemorySaveService();
+            saves.Seed("save.gold", 10f);
+            using var currencies = new CurrenciesController(saves);
+            var gold = currencies.GetCurrency("gold");
+            var observed = new List<float>();
+            using var subscription = gold.ValueRx.Subscribe(observed.Add);
+
+            Assert.That(saves.TryStage(token =>
+            {
+                Assert.That(currencies.TrySpend("gold", 3f, token), Is.True);
+                saves.Set("reward", 1);
+                currencies.Dispose();
+                return true;
+            }), Is.False);
+
+            Assert.That(saves.Exists("reward"), Is.False);
+            Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(10f));
+            Assert.That(saves.Writes, Is.Empty);
+            Assert.That(observed, Is.EqualTo(new[] { 10f }));
+            Assert.That(saves.TryStage(token =>
+            {
+                Assert.Throws<ObjectDisposedException>(() => currencies.TrySpend("gold", 1f, token));
+                return false;
+            }), Is.False);
+        }
+
+        [Test]
+        public void FailedAcceptedUpdateAndLoggerDoNotInterruptOtherWalletUpdates()
+        {
+            var loggerField = typeof(CustomLogger).GetField("_service", BindingFlags.Static | BindingFlags.NonPublic);
+            var previousLogger = loggerField.GetValue(null);
+            var logger = new FailingLogger();
+            try
+            {
+                CustomLogger.SetService(logger);
+                var saves = new MemorySaveService();
+                saves.Seed("save.gold", 10f);
+                saves.Seed("save.gems", 8f);
+                using var currencies = new CurrenciesController(saves);
+                var gold = currencies.GetCurrency("gold");
+                var gems = currencies.GetCurrency("gems");
+                var observed = new List<(float Gold, float Gems)>();
+                using var subscription = gold.ValueRx.Subscribe(value => observed.Add((value, gems.ValueRx.Value)));
+                var failedParticipantNotifications = 0;
+
+                Assert.That(saves.TryStage(token =>
+                {
+                    Assert.That(token.TryStage("stored", () =>
+                    {
+                        saves.Set("stored", 1);
+                        return true;
+                    }, () => throw new InvalidOperationException("Test in-memory update failed."),
+                        _ => failedParticipantNotifications++), Is.True);
+                    Assert.That(currencies.TrySpend("gold", 3f, token), Is.True);
+                    return currencies.TrySpend("gems", 2f, token);
+                }), Is.True);
+
+                Assert.That(saves.Get<int>("stored"), Is.EqualTo(1));
+                Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(7f));
+                Assert.That(saves.Get<float>("save.gems"), Is.EqualTo(6f));
+                Assert.That(failedParticipantNotifications, Is.Zero);
+                Assert.That(observed, Is.EqualTo(new[] { (10f, 8f), (7f, 6f) }));
+                Assert.That(logger.Errors, Has.Count.EqualTo(1));
+                Assert.That(logger.Errors[0], Does.Contain("an in-memory update failed"));
+            }
+            finally
+            {
+                loggerField.SetValue(null, previousLogger);
+            }
+        }
+
+        private sealed class FailingLogger : ILoggerService
+        {
+            public List<string> Errors { get; } = new();
+
+            public void Log(string message, object sender = null) { }
+            public void LogWarning(string message, object sender = null) { }
+
+            public void LogError(string message, object sender = null)
+            {
+                Errors.Add(message);
+                throw new InvalidOperationException("Test logger failed.");
+            }
+
+            public void LogException(Exception exception) => throw exception;
+        }
+
+        [Test]
+        public void InventoryCanConsumeUsesTheSameStackRulesAsConsumption()
+        {
+            var saves = new MemorySaveService();
+            var inventory = new InventoryStore(saves);
+            inventory.Set(new StackItem("pass", 2));
+            inventory.Set(new FixedItem("badge"));
+            foreach (var (id, amount) in new[] { ("pass", 0), ("pass", 3), ("badge", 1), ("missing", 1) })
+            {
+                Assert.That(inventory.CanConsume(id, amount), Is.False);
+                Assert.That(inventory.TryConsume(id, amount), Is.False);
+            }
+
+            Assert.That(inventory.CanConsume("pass", 2), Is.True);
+            Assert.That(saves.Writes, Has.Count.EqualTo(2));
+            Assert.That(inventory.TryConsume("pass", 2), Is.True);
+            Assert.That(inventory.CanConsume("pass", 1), Is.False);
+        }
+
+        [Test]
+        public void PendingRewardsRequireTheirStoreAndTheInventoryStoreToMatch()
+        {
+            var saves = new MemorySaveService();
+            var foreign = new MemorySaveService();
+            var inventory = new InventoryStore(saves);
+            var pending = new PendingRewardService(inventory, saves);
+            var mismatched = new PendingRewardService(new InventoryStore(foreign), saves);
+
+            Assert.That(inventory.Uses(saves), Is.True);
+            Assert.That(inventory.Uses(foreign), Is.False);
+            Assert.That(pending.Uses(saves), Is.True);
+            Assert.That(pending.Uses(foreign), Is.False);
+            Assert.That(mismatched.Uses(saves), Is.False);
+            Assert.That(mismatched.Uses(foreign), Is.False);
+        }
+
+        private sealed class StackItem : ConsumableInventoryItem
+        {
+            public override string Type => "stack";
+            public StackItem(string id, int amount) : base(id, amount) { }
+        }
+
+        private sealed class FixedItem : InventoryItem
+        {
+            public override string Type => "fixed";
+            public FixedItem(string id) : base(id) { }
         }
 
         private sealed class StoredItem

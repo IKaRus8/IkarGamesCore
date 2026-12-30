@@ -7,16 +7,15 @@ namespace Core.Saves.Interfaces
     /// </summary>
     public interface ISaveService
     {
-        internal const string CoreKeyPrefix = "save.";
-        internal const string InventoryKey = CoreKeyPrefix + "inventory";
-
-        /// <summary>Идёт изолированная подготовка. Владельцы кэша откладывают видимые изменения до подтверждения.</summary>
+        /// <summary>Идёт изолированная подготовка или доставка её подтверждённых изменений.</summary>
         bool IsPreparingChanges { get; }
 
         /// <summary>
-        /// Возвращает сохраненное значение или значение по умолчанию.
+        /// Возвращает значение или значение по умолчанию. При includePreparedChanges = false читает
+        /// последнее принятое значение, включая ожидающее Flush. По умолчанию учитывает записи
+        /// текущей изолированной подготовки.
         /// </summary>
-        T Get<T>(string key, T defaultValue = default);
+        T Get<T>(string key, T defaultValue = default, bool includePreparedChanges = true);
 
         /// <summary>
         /// Ставит значение в очередь на сохранение.
@@ -47,11 +46,12 @@ namespace Core.Saves.Interfaces
 
         /// <summary>
         /// Изолирует синхронные операции Set, открывая их для следующего Flush только при true.
-        /// При false или исключении сохраняются ранее подготовленные значения. Полученные через Get
-        /// изменяемые объекты нужно копировать перед правкой. Внутри операции Flush откладывается,
-        /// Delete, DeleteAll и повторное открытие изоляции запрещены.
+        /// Токен действует только внутри prepare. При false или исключении подготовленные записи отбрасываются.
+        /// После принятия сначала обновляется состояние всех участников и затем доставляются уведомления.
+        /// Изменяемые объекты, полученные через Get, нужно копировать перед правкой.
+        /// До завершения операции Flush откладывается, а Delete, DeleteAll и повторный TryStage запрещены.
         /// </summary>
-        bool TryStage(Func<bool> prepare);
+        bool TryStage(Func<ISaveTransaction, bool> prepare);
 
         /// <summary>
         /// Записывает ожидающие изменения одной заменой файла.

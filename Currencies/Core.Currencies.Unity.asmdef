@@ -1,0 +1,17 @@
+{
+    "name": "Core.Currencies.Unity",
+    "rootNamespace": "",
+    "references": [
+        "Core.Currencies",
+        "Zenject"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
