@@ -1,9 +1,10 @@
 ---
 id: IGC-7
 title: Убрать UniRx из автосохранения и управления подписками
-status: Backlog
+status: In Progress
 assignee: []
 created_date: '2026-12-30T14:07:00Z'
+updated_date: '2026-12-30T18:56:00Z'
 labels: []
 dependencies:
   - IGC-5

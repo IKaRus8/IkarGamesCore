@@ -1,9 +1,10 @@
 ---
 id: IGC-6
 title: Перевести все уведомления Core на общий IEventBus
-status: Backlog
+status: In Progress
 assignee: []
 created_date: '2026-12-30T14:07:00Z'
+updated_date: '2026-12-30T18:56:00Z'
 labels: []
 dependencies:
   - IGC-4
