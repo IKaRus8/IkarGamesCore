@@ -6,8 +6,8 @@ namespace Core.Purchase.Interfaces
     /// <summary>Проверяет и списывает одну строку цены.</summary>
     public interface IPurchaseCostHandler
     {
-        /// <summary>Типы ресурсов, которые можно потратить через этот обработчик.</summary>
-        IEnumerable<int> SupportedTypes { get; }
+        /// <summary>Непустые идентификаторы видов ресурсов, которые можно потратить через этот обработчик.</summary>
+        IEnumerable<string> SupportedTypes { get; }
 
         /// <summary>Проверяет формат количества для этого вида без чтения или изменения остатка.</summary>
         bool IsValidCost(IResourceModel cost);

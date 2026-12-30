@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Core.Inventory.Interfaces;
@@ -32,8 +33,16 @@ namespace Core.Inventory
                 return;
             }
 
+            var type = item.Type;
+            if (string.IsNullOrWhiteSpace(type))
+            {
+                CustomLogger.LogError($"Inventory item '{item.Id}' was not saved: resource type is null or whitespace.", this);
+                return;
+            }
+
             var items = LoadItems();
-            if (items.TryGetValue(item.Id, out var current) && current.Type != item.Type)
+            if (items.TryGetValue(item.Id, out var current) &&
+                !string.Equals(current.Type, type, StringComparison.Ordinal))
             {
                 CustomLogger.LogError($"Cannot replace '{item.Id}' with a different item type.", this);
                 return;

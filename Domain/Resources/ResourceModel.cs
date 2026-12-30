@@ -1,18 +1,26 @@
 using Core.Resources.Interfaces;
+using Core.Rewards;
 
 namespace Core.Resources
 {
     public class ResourceModel : IResourceModel
     {
         public string Id { get; }
-        public int Type { get; }
+        public string Type { get; }
         public float Amount { get; }
 
-        /// <summary>Фиксирует значение изменяемого ресурса и сохраняет тип неизменяемой модели.</summary>
-        public static ResourceModel Snapshot(IResourceModel resource) =>
-            resource as ResourceModel ?? new ResourceModel(resource.Type, resource.Id, resource.Amount);
+        /// <summary>Фиксирует значения интерфейса и переиспользует неизменяемые модели Core.</summary>
+        public static ResourceModel Snapshot(IResourceModel resource)
+        {
+            if (resource is ChoiceReward choice)
+                return choice;
+            if (resource.GetType() == typeof(ResourceModel))
+                return (ResourceModel)resource;
 
-        public ResourceModel(int type, string id, float amount)
+            return new ResourceModel(resource.Type, resource.Id, resource.Amount);
+        }
+
+        public ResourceModel(string type, string id, float amount)
         {
             Type = type;
             Id = id;

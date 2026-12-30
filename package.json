@@ -1,6 +1,6 @@
 {
   "name": "com.ikargames.core",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "displayName": "IkarGames Core",
   "description": "Shared gameplay services and Unity integrations for IkarGames projects.",
   "unity": "6000.7",

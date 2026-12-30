@@ -11,9 +11,9 @@ namespace Core.Resources.Interfaces
         string Id { get; }
 
         /// <summary>
-        /// Числовой идентификатор вида ресурса, заданный приложением.
+        /// Строковый идентификатор вида ресурса, заданный приложением. Сравнивается по Ordinal.
         /// </summary>
-        int Type { get; }
+        string Type { get; }
 
         /// <summary>
         /// Количество ресурса.

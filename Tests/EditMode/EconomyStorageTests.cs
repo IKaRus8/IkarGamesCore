@@ -92,6 +92,22 @@ namespace Core.Tests.EditMode
             Assert.That(owned, Is.SameAs(book));
         }
 
+        [Test]
+        public void InventoryRejectsMissingResourceTypesWithoutSaving()
+        {
+            var saves = new MemorySaveService();
+            var inventory = new InventoryStore(saves);
+
+            foreach (var type in new[] { null, string.Empty, " \t" })
+            {
+                LogAssert.Expect(LogType.Error, new Regex("Inventory item 'book' was not saved: resource type"));
+                inventory.Set(new TestBook("book", type));
+            }
+
+            Assert.That(inventory.Items, Is.Empty);
+            Assert.That(saves.Writes, Is.Empty);
+        }
+
         [TestCase(null)]
         [TestCase("")]
         [TestCase("unknown")]
@@ -124,13 +140,13 @@ namespace Core.Tests.EditMode
 
         private sealed class TestBook : InventoryItem
         {
-            public override int Type => 101;
-            public TestBook(string id) : base(id) { }
+            public override string Type { get; }
+            public TestBook(string id, string type = "book") : base(id) => Type = type;
         }
 
         private sealed class TestBooster : ConsumableInventoryItem
         {
-            public override int Type => 102;
+            public override string Type => "Book";
             public TestBooster(string id, int amount) : base(id, amount) { }
         }
     }

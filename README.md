@@ -11,7 +11,7 @@ In `Packages/manifest.json`, merge the entries below into the existing `dependen
 ```json
 {
   "dependencies": {
-    "com.ikargames.core": "https://github.com/IKaRus8/IkarGamesCore.git#v1.0.0",
+    "com.ikargames.core": "https://github.com/IKaRus8/IkarGamesCore.git#v2.0.0",
     "com.unity.modules.audio": "1.0.0"
   },
   "scopedRegistries": [
@@ -24,7 +24,7 @@ In `Packages/manifest.json`, merge the entries below into the existing `dependen
 }
 ```
 
-With the registry in place, you can also use **Package Manager → Add package from git URL** and enter `https://github.com/IKaRus8/IkarGamesCore.git#v1.0.0`. The repository root contains [package.json](package.json), so the URL needs no `?path=` parameter.
+With the registry in place, you can also use **Package Manager → Add package from git URL** and enter `https://github.com/IKaRus8/IkarGamesCore.git#v2.0.0`. The repository root contains [package.json](package.json), so the URL needs no `?path=` parameter.
 
 ## Dependencies
 
@@ -38,6 +38,14 @@ With the registry in place, you can also use **Package Manager → Add package f
 | Consumer project, for tests | `com.unity.test-framework` | `1.9.0` |
 
 If your application uses assembly definitions, reference `Core` for Unity adapters and `Core.Domain` when you use its domain contracts or models. A project that uses purchases or rewards supplies its own handlers for its resource kinds and provides its item factory and JSON converters as needed.
+
+## Resource types in v2
+
+Define resource types as string constants in the consuming project. `IResourceModel.Type` and `InventoryItem.Type` are `string`. `ResourceModel` and `ChoiceReward` take a string type in their constructors. `IPurchaseCostHandler.SupportedTypes` and `IRewardHandler.SupportedTypes` return `IEnumerable<string>`. Handlers use ordinal, case-sensitive matching, and prices group rows by exact type and ID. For example, `Timber` and `timber` are distinct types. Each handler registry rejects null, empty, whitespace-only, and duplicate type registrations.
+
+`PurchaseCostHandlers.CheckFormat` rejects a blank type as `InvalidCost` and an unregistered type as `UnsupportedCostType` before checking balances. A reward with a blank or unregistered type fails purchase validation as `UnsupportedReward` and is skipped by immediate grants. A choice needs a nonblank type and valid options. The service resolves handlers for the options.
+
+`PendingRewardService` takes `IInventory` and `ISaveService` and keeps pending rewards in `save.inventory`. The entry has the reserved type `core.pending-reward`, while its `Reward` retains the consumer's resource type. Direct calls to `Add` reject blank resource types in the reward or its options. If your project stores numeric type discriminators, keep the mapping to string constants in your serialization code. Remove any `IPendingRewardImporter` implementation and binding when upgrading from v1. [Resource contract](Domain/Resources/Interfaces/IResourceModel.cs) · [Cost handlers](Domain/Purchase/PurchaseCostHandlers.cs) · [Reward service](Domain/Rewards/RewardService.cs) · [Pending rewards](Domain/Rewards/PendingRewardService.cs)
 
 ## Example
 
@@ -64,6 +72,8 @@ Open **Window → General → Test Runner**, select **EditMode**, and run `Core.
 
 ## Update or roll back
 
-To update, change the `#v1.0.0` suffix to a published tag. Let Unity resolve the dependencies, verify the resolved revision in `Packages/packages-lock.json`, run the package tests, and exercise the affected application flows. Commit `Packages/manifest.json` and the Unity-generated `Packages/packages-lock.json` together.
+To update, change the `#v2.0.0` suffix to a published tag. Let Unity resolve the dependencies, verify the resolved revision in `Packages/packages-lock.json`, run the package tests, and exercise the affected application flows. Commit `Packages/manifest.json` and the Unity-generated `Packages/packages-lock.json` together.
 
-To roll back, restore both files from the last working project revision. If the update also changed consumers, plug-ins, or serialized assets, restore the matching revisions of those files. Reopen Unity and repeat the checks with a copy of representative application data.
+When updating from `v1.0.0`, change the package pin and the consumer code together. Update resource and inventory models, handler registrations, and serialization adapters to the string contract. Then run the tests against the resolved v2 revision.
+
+To roll back across this API change, restore `Packages/manifest.json`, `Packages/packages-lock.json`, and the matching consumer source and serialization adapters from the same working project revision. Restore matching plug-ins or assets if they changed with that revision. Reopen Unity and repeat the checks with a separate copy of data from before the update.

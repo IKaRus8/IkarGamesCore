@@ -7,8 +7,8 @@ namespace Core.Inventory
     {
         public string Id;
 
-        /// <summary>Тип ресурса для проверки выдачи и оплаты по ID.</summary>
-        public abstract int Type { get; }
+        /// <summary>Непустой идентификатор вида ресурса. Сравнивается по Ordinal.</summary>
+        public abstract string Type { get; }
 
         protected InventoryItem()
         {

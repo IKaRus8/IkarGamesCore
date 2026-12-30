@@ -21,7 +21,8 @@ namespace Core.Purchase
                 return;
 
             var rows = new List<IResourceModel>(cost.Count);
-            var positions = new Dictionary<(int, string), int>();
+            // Сравнение строк в составном ключе по умолчанию использует Ordinal.
+            var positions = new Dictionary<(string Type, string Id), int>();
             var sourceRows = new IResourceModel[cost.Count];
             var sourceIndex = 0;
             foreach (var row in cost)
@@ -48,8 +49,9 @@ namespace Core.Purchase
             Cost = rows.AsReadOnly();
         }
 
-        /// <summary>Проверяет заполненность ID и конечное положительное количество.</summary>
+        /// <summary>Проверяет заполненность типа и ID и конечное положительное количество.</summary>
         public static bool IsValidCost(IResourceModel cost) =>
-            cost != null && !string.IsNullOrWhiteSpace(cost.Id) && float.IsFinite(cost.Amount) && cost.Amount > 0;
+            cost != null && !string.IsNullOrWhiteSpace(cost.Type) && !string.IsNullOrWhiteSpace(cost.Id) &&
+            float.IsFinite(cost.Amount) && cost.Amount > 0;
     }
 }

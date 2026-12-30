@@ -35,8 +35,8 @@ namespace Core.Tests.EditMode
                 container.Inject(button);
                 var price = new ResourcePrice(new[]
                 {
-                    new ResourceModel(100, "oak-wood", 2f),
-                    new ResourceModel(100, "stone", 1f),
+                    new ResourceModel("material", "oak-wood", 2f),
+                    new ResourceModel("material", "stone", 1f),
                 });
                 var product = new Product("tool", Array.Empty<IResourceModel>(), price);
 

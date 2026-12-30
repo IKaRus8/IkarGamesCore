@@ -1,5 +1,5 @@
+using System;
 using System.Collections.Generic;
-using System.Linq;
 using Core.Purchase.Interfaces;
 using Core.Resources.Interfaces;
 
@@ -8,17 +8,22 @@ namespace Core.Purchase
     /// <summary>Индекс обработчиков цены по виду ресурса и общая проверка формата цены.</summary>
     public sealed class PurchaseCostHandlers
     {
-        private readonly Dictionary<int, IPurchaseCostHandler> _handlers;
+        private readonly Dictionary<string, IPurchaseCostHandler> _handlers = new(StringComparer.Ordinal);
 
         /// <summary>Регистрирует один обработчик на каждый поддерживаемый вид ресурса.</summary>
         public PurchaseCostHandlers(IEnumerable<IPurchaseCostHandler> handlers)
         {
-            _handlers = handlers
-                .SelectMany(handler => handler.SupportedTypes.Select(type => (type, handler)))
-                .ToDictionary(entry => entry.type, entry => entry.handler);
+            foreach (var handler in handlers)
+            foreach (var type in handler.SupportedTypes)
+            {
+                if (string.IsNullOrWhiteSpace(type))
+                    throw new ArgumentException("Purchase handlers must declare non-blank resource types.", nameof(handlers));
+
+                _handlers.Add(type, handler);
+            }
         }
 
-        internal IPurchaseCostHandler this[int type] => _handlers[type];
+        internal IPurchaseCostHandler this[string type] => _handlers[type];
 
         /// <summary>Проверяет исходные строки и итоговые суммы цены по зарегистрированным обработчикам без чтения остатков.</summary>
         public PurchaseResult CheckFormat(IPrice price, string productId)

@@ -14,11 +14,10 @@ namespace Core.Rewards
         private readonly IInventory _inventory;
         private readonly ISaveService _saves;
 
-        public PendingRewardService(IInventory inventory, ISaveService saves, IPendingRewardImporter importer = null)
+        public PendingRewardService(IInventory inventory, ISaveService saves)
         {
             _inventory = inventory;
             _saves = saves;
-            importer?.Import(inventory, saves);
         }
 
         public string Add(IResourceModel reward, string source = null)

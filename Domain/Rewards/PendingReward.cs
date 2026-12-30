@@ -12,7 +12,7 @@ namespace Core.Rewards
     {
         public IReadOnlyList<IResourceModel> Options { get; }
 
-        public ChoiceReward(int type, IEnumerable<IResourceModel> options) : base(type, string.Empty, 1)
+        public ChoiceReward(string type, IEnumerable<IResourceModel> options) : base(type, string.Empty, 1)
         {
             Options = Array.AsReadOnly(options?.Select(option => option == null ? null : Snapshot(option)).ToArray() ?? Array.Empty<ResourceModel>());
         }
@@ -22,8 +22,11 @@ namespace Core.Rewards
     [Serializable]
     public sealed class PendingReward : ConsumableInventoryItem
     {
+        /// <summary>Зарезервированный тип записи отложенной награды в инвентаре.</summary>
+        public const string ResourceType = "core.pending-reward";
+
         /// <summary>Тип служебной записи. Вид выдаваемого ресурса хранится в <see cref="Reward"/>.</summary>
-        public override int Type => 0;
+        public override string Type => ResourceType;
 
         /// <summary>Источник начисления. При покупке содержит ID транзакции.</summary>
         public string Source { get; }
@@ -36,6 +39,10 @@ namespace Core.Rewards
         {
             Source = source;
             Reward = ResourceModel.Snapshot(reward ?? throw new ArgumentNullException(nameof(reward)));
+            if (string.IsNullOrWhiteSpace(Reward.Type) ||
+                Reward is ChoiceReward choice &&
+                choice.Options.Any(option => option != null && string.IsNullOrWhiteSpace(option.Type)))
+                throw new ArgumentException("Reward and its options must have a non-blank resource type.", nameof(reward));
         }
 
         internal IResourceModel GetClaimReward(int? optionIndex)

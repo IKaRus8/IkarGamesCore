@@ -10,9 +10,9 @@ namespace Core.Rewards.Interfaces
     public interface IRewardHandler
     {
         /// <summary>
-        /// Типы ресурсов, которые умеет применять обработчик.
+        /// Непустые идентификаторы видов ресурсов, которые умеет применять обработчик.
         /// </summary>
-        IEnumerable<int> SupportedTypes { get; }
+        IEnumerable<string> SupportedTypes { get; }
 
         /// <summary>
         /// Проверяет ресурс без начисления. Для неповторяемой награды учитывает уже назначенные ID.

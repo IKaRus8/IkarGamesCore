@@ -48,13 +48,17 @@ namespace Core.Purchase
             var selected = new List<IResourceModel>(product.Rewards.Length);
             foreach (var reward in product.Rewards)
             {
-                var availability = _rewards.CheckGrant(reward, selected);
+                if (reward == null)
+                    return PurchaseResult.Failure(PurchaseResultReason.UnsupportedReward, id);
+
+                var snapshot = ResourceModel.Snapshot(reward);
+                var availability = _rewards.CheckGrant(snapshot, selected);
                 if (availability == RewardAvailability.Invalid)
-                    return PurchaseResult.Failure(PurchaseResultReason.UnsupportedReward, id, reward?.Id);
+                    return PurchaseResult.Failure(PurchaseResultReason.UnsupportedReward, id, snapshot.Id);
                 if (availability == RewardAvailability.Duplicate)
                     continue;
 
-                selected.Add(ResourceModel.Snapshot(reward));
+                selected.Add(snapshot);
             }
             if (product.Rewards.Length > 0 && selected.Count == 0)
                 return PurchaseResult.Failure(PurchaseResultReason.UnsupportedReward, id, product.Rewards[0].Id);
