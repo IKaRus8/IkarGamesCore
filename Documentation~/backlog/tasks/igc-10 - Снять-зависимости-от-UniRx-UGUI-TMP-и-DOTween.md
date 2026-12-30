@@ -4,6 +4,7 @@ title: Снять зависимости от UniRx, UGUI, TMP и DOTween
 status: Backlog
 assignee: []
 created_date: '2026-12-30T14:07:00Z'
+updated_date: '2026-12-30T20:30:00Z'
 labels: []
 dependencies:
   - IGC-8
@@ -22,7 +23,7 @@ ordinal: 10000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-C10 · P1. Удалить прямые зависимости com.neuecc.unirx и com.unity.ugui, ссылки UnityEngine.UI, Unity.TextMeshPro и UniRx из сборок и тестов. Исключить DOCounter и PlayUntilFinished из Core. Убрать требования DOTween и аудиомодуля. Отдельно проверить удаление physics2d и unitywebrequestwww после исключения UniRx. Поставлять один пакет.
+C10 · P1. Удалить прямые зависимости com.neuecc.unirx и com.unity.ugui, ссылки UnityEngine.UI, Unity.TextMeshPro и UniRx из сборок и тестов. Исключить PlayUntilFinished из Core. Проверить отсутствие DOCounter после удаления расширений TMP в IGC-9. Убрать требования DOTween и аудиомодуля. Отдельно проверить удаление physics2d и unitywebrequestwww после исключения UniRx. Поставлять один пакет.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
