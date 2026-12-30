@@ -7,8 +7,11 @@ namespace Core.Tests.EditMode
     internal sealed class MemorySaveService : ISaveService
     {
         private readonly Dictionary<string, object> _saved = new();
-        private readonly Dictionary<string, object> _pending = new();
+        private Dictionary<string, object> _pending = new();
+        private List<(string Key, object Value)> _isolatedWrites;
         private int _batchDepth;
+
+        public bool IsPreparingChanges => _isolatedWrites != null;
 
         public List<(string Key, object Value)> Writes { get; } = new();
         public Action<string> OnRead { get; set; }
@@ -28,6 +31,12 @@ namespace Core.Tests.EditMode
         public void Set<T>(string key, T value)
         {
             _pending[key] = value;
+            if (_isolatedWrites != null)
+            {
+                _isolatedWrites.Add((key, value));
+                return;
+            }
+
             Writes.Add((key, value));
             OnWrite?.Invoke(key);
         }
@@ -36,12 +45,14 @@ namespace Core.Tests.EditMode
 
         public void Delete(string key)
         {
+            EnsureCanDelete();
             _pending.Remove(key);
             _saved.Remove(key);
         }
 
         public void DeleteAll()
         {
+            EnsureCanDelete();
             _pending.Clear();
             _saved.Clear();
         }
@@ -59,9 +70,39 @@ namespace Core.Tests.EditMode
             }
         }
 
+        public bool TryStage(Func<bool> prepare)
+        {
+            if (_isolatedWrites != null)
+                throw new InvalidOperationException("An isolated preparation is already open.");
+
+            var previous = _pending;
+            _pending = new Dictionary<string, object>(previous);
+            _isolatedWrites = new List<(string Key, object Value)>();
+            var accepted = false;
+            try
+            {
+                accepted = prepare();
+                if (accepted)
+                    Writes.AddRange(_isolatedWrites);
+                return accepted;
+            }
+            finally
+            {
+                if (!accepted)
+                    _pending = previous;
+                _isolatedWrites = null;
+            }
+        }
+
+        private void EnsureCanDelete()
+        {
+            if (_isolatedWrites != null)
+                throw new InvalidOperationException("Cannot delete saved values during isolated preparation.");
+        }
+
         public void Flush()
         {
-            if (_batchDepth != 0)
+            if (_batchDepth != 0 || _isolatedWrites != null)
             {
                 return;
             }

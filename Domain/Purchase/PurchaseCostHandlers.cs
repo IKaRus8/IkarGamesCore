@@ -34,7 +34,12 @@ namespace Core.Purchase
                 return PurchaseResult.Failure(PurchaseResultReason.UnsupportedCostType, productId);
 
             var format = CheckRows(resources.SourceRows, productId);
-            return format.IsSuccess ? CheckRows(resources.Cost, productId) : format;
+            if (!format.IsSuccess)
+                return format;
+            if (resources.UnrepresentableCost is { } invalid)
+                return PurchaseResult.Failure(PurchaseResultReason.InvalidCost, productId, invalid.Id);
+
+            return CheckRows(resources.Cost, productId);
         }
 
         private PurchaseResult CheckRows(IReadOnlyList<IResourceModel> costs, string productId)

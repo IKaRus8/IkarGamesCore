@@ -1,19 +1,24 @@
 using System;
 using Core.Currencies.Interfaces;
+using Core.Resources;
 
 namespace Core.Currencies
 {
     public class Currency : ICurrency
     {
-        private const double FractionalAmountRelativeTolerance = 1e-5;
         private readonly Balance _balance;
+        private readonly Action<float> _stageValue;
+        private bool _reserved;
 
         public string Id { get; }
         public IReadOnlyValue<float> ValueRx => _balance;
 
-        public Currency(string id, float startValue = 0)
+        public Currency(string id, float startValue = 0) : this(id, startValue, null) { }
+
+        internal Currency(string id, float startValue, Action<float> stageValue)
         {
             Id = id;
+            _stageValue = stageValue;
             _balance = new Balance(IsValidAmount(startValue) ? startValue : 0f);
         }
 
@@ -29,7 +34,7 @@ namespace Core.Currencies
             if (!HasAccurateSum(next, current, amount))
                 return false;
 
-            _balance.Set(next);
+            SetBalance(next);
             return true;
         }
 
@@ -40,7 +45,7 @@ namespace Core.Currencies
 
             var current = _balance.Value;
             if (TryGetBalanceAfterSpend(current, Math.Min(amount, current), out var remaining))
-                _balance.Set(remaining);
+                SetBalance(remaining);
         }
 
         public bool IsEnough(float amount) => TryGetBalanceAfterSpend(_balance.Value, amount, out _);
@@ -50,11 +55,11 @@ namespace Core.Currencies
             if (!TryGetBalanceAfterSpend(_balance.Value, amount, out var remaining))
                 return false;
 
-            _balance.Set(remaining);
+            SetBalance(remaining);
             return true;
         }
 
-        private static bool TryGetBalanceAfterSpend(float current, float amount, out float remaining)
+        internal static bool TryGetBalanceAfterSpend(float current, float amount, out float remaining)
         {
             remaining = current;
             if (!IsValidAmount(amount) || amount > current)
@@ -85,10 +90,34 @@ namespace Core.Currencies
             if (amount == Math.Truncate(amount))
                 return error == 0d;
 
-            return error <= amount * FractionalAmountRelativeTolerance;
+            return error <= amount * ResourceModel.FractionalAmountRelativeTolerance;
         }
 
-        internal IDisposable SubscribeToChanges(Action<float> onNext) => _balance.SubscribeToChanges(onNext);
+        private void SetBalance(float value)
+        {
+            if (_balance.Value.Equals(value))
+                return;
+            if (_reserved)
+                throw new InvalidOperationException("Cannot change a wallet while its purchase is in progress.");
+
+            _stageValue?.Invoke(value);
+            _balance.SetValue(value);
+            _balance.Publish(value);
+        }
+
+        internal void BeginReservation()
+        {
+            if (_reserved)
+                throw new InvalidOperationException("The wallet already has an active purchase.");
+
+            _reserved = true;
+        }
+
+        internal void CompleteReservation(float value) => _balance.SetValue(value);
+
+        internal void PublishReservedBalance(float value, Action<Exception> onError) => _balance.Publish(value, onError);
+
+        internal void ReleaseReservation() => _reserved = false;
 
         private sealed class Balance : IReadOnlyValue<float>
         {
@@ -98,13 +127,21 @@ namespace Core.Currencies
 
             public Balance(float value) => Value = value;
 
-            public void Set(float value)
+            public void SetValue(float value) => Value = value;
+
+            public void Publish(float value) => Changed?.Invoke(value);
+
+            public void Publish(float value, Action<Exception> onError)
             {
-                if (Value.Equals(value))
+                var changed = Changed;
+                if (changed == null)
                     return;
 
-                Value = value;
-                Changed?.Invoke(value);
+                foreach (Action<float> notify in changed.GetInvocationList())
+                {
+                    try { notify(value); }
+                    catch (Exception error) { onError(error); }
+                }
             }
 
             public IDisposable Subscribe(IObserver<float> observer)
@@ -113,10 +150,8 @@ namespace Core.Currencies
                     throw new ArgumentNullException(nameof(observer));
 
                 observer.OnNext(Value);
-                return SubscribeToChanges(observer.OnNext);
+                return new Subscription(this, observer.OnNext);
             }
-
-            public IDisposable SubscribeToChanges(Action<float> onNext) => new Subscription(this, onNext);
 
             private sealed class Subscription : IDisposable
             {

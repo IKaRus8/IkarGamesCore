@@ -57,7 +57,8 @@ namespace Core.Tests.EditMode
 
                     var purchase = purchases.Buy(product);
                     Assert.That(purchase.IsSuccess, Is.True);
-                    Assert.That(wood.PayCalls, Is.EqualTo(1));
+                    Assert.That(wood.ReserveCalls, Is.EqualTo(2));
+                    Assert.That(tool.ReserveCalls, Is.EqualTo(2));
                     var reward = pending.GetPendingRewards().Single();
                     Assert.That(reward.Source, Is.EqualTo(purchase.TransactionId));
                     Assert.That(reward.Type, Is.EqualTo(PendingReward.ResourceType));
@@ -418,7 +419,7 @@ namespace Core.Tests.EditMode
             Assert.That(purchases.Check(product).Reason, Is.EqualTo(PurchaseResultReason.NotEnoughResources));
             Assert.That(purchases.Buy(product).Reason, Is.EqualTo(PurchaseResultReason.NotEnoughResources));
             Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(float.MaxValue));
-            Assert.That(wood.PayCalls, Is.Zero);
+            Assert.That(wood.ReserveCalls, Is.EqualTo(2));
             Assert.That(pending.GetPendingRewards(), Is.Empty);
             Assert.That(saves.Writes, Is.Empty);
         }
@@ -467,7 +468,7 @@ namespace Core.Tests.EditMode
             var result = purchases.Buy(product);
             Assert.That(result.Reason, Is.EqualTo(PurchaseResultReason.InvalidCost));
             Assert.That(result.ResourceId, Is.EqualTo(ToolId));
-            Assert.That(wood.CanPayCalls + tool.CanPayCalls, Is.Zero);
+            Assert.That(wood.ReserveCalls + tool.ReserveCalls, Is.Zero);
             Assert.That(saves.Writes, Is.Empty);
         }
 
@@ -502,8 +503,7 @@ namespace Core.Tests.EditMode
                 Assert.That(result.ResourceId, Is.EqualTo("oak"));
             }
 
-            Assert.That(wood.CanPayCalls + tool.CanPayCalls, Is.Zero);
-            Assert.That(wood.PayCalls, Is.Zero);
+            Assert.That(wood.ReserveCalls + tool.ReserveCalls, Is.Zero);
             Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(8));
             Assert.That(pending.GetPendingRewards(), Is.Empty);
             Assert.That(saves.Writes, Is.Empty);
@@ -549,8 +549,7 @@ namespace Core.Tests.EditMode
             var invalidChoice = new ChoiceReward(" ", new[] { Wood(2) });
             Assert.That(purchases.Buy(new Product("carpentry", new[] { invalidChoice }, price)).Reason,
                 Is.EqualTo(PurchaseResultReason.UnsupportedReward));
-            Assert.That(wood.CanPayCalls, Is.Zero);
-            Assert.That(wood.PayCalls, Is.Zero);
+            Assert.That(wood.ReserveCalls, Is.Zero);
             Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(8));
             Assert.That(pending.GetPendingRewards(), Is.Empty);
             Assert.That(saves.Writes, Is.Empty);
@@ -584,7 +583,7 @@ namespace Core.Tests.EditMode
 
             Assert.That(purchase.IsSuccess, Is.True);
             Assert.That(reward.Type, Is.Empty);
-            Assert.That(wood.PayCalls, Is.EqualTo(1));
+            Assert.That(wood.ReserveCalls, Is.EqualTo(1));
             Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(6f));
             var entry = pending.GetPendingRewards().Single();
             Assert.That(entry.Source, Is.EqualTo(purchase.TransactionId));
@@ -593,7 +592,7 @@ namespace Core.Tests.EditMode
             Assert.That(rewards.TryClaimReward(entry.Id), Is.False);
             Assert.That(pending.GetPendingRewards(), Is.Empty);
             Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(9f));
-            Assert.That(wood.PayCalls, Is.EqualTo(1));
+            Assert.That(wood.ReserveCalls, Is.EqualTo(1));
         }
 
         [TestCase(false)]
@@ -725,23 +724,16 @@ namespace Core.Tests.EditMode
             }
 
             public IEnumerable<string> SupportedTypes { get; }
-            public int CanPayCalls { get; private set; }
-            public int PayCalls { get; private set; }
+            public int ReserveCalls { get; private set; }
             public Action AfterCheckReward { get; set; }
             public Action BeforeApplyReward { get; set; }
 
             public bool IsValidCost(IResourceModel cost) => cost.Id == WoodId;
 
-            public bool CanPay(IResourceModel cost)
+            public bool TryReserve(IResourceModel cost, PurchaseReservation reservation)
             {
-                CanPayCalls++;
-                return _currencies.IsEnough(cost.Id, cost.Amount);
-            }
-
-            public bool TryPay(IResourceModel cost)
-            {
-                PayCalls++;
-                return _currencies.GetCurrency(cost.Id).TrySpend(cost.Amount);
+                ReserveCalls++;
+                return _currencies.TryReserveSpend(cost.Id, cost.Amount, reservation.Currencies);
             }
 
             public RewardAvailability CheckReward(IResourceModel reward, Func<string, bool> isAssigned = null)
@@ -766,18 +758,17 @@ namespace Core.Tests.EditMode
 
             public ToolHandler(IInventory inventory) => _inventory = inventory;
             public IEnumerable<string> SupportedTypes { get; } = new[] { ToolType };
-            public int CanPayCalls { get; private set; }
+            public int ReserveCalls { get; private set; }
 
             public bool IsValidCost(IResourceModel cost) =>
                 cost.Id == ToolId && cost.Amount is >= 1 and <= 6 && cost.Amount % 1 == 0;
 
-            public bool CanPay(IResourceModel cost)
+            public bool TryReserve(IResourceModel cost, PurchaseReservation reservation)
             {
-                CanPayCalls++;
-                return _inventory.TryGet<ToolItem>(ToolId, out var item) && item.Amount >= cost.Amount;
+                ReserveCalls++;
+                return _inventory.TryGet<ToolItem>(cost.Id, out _) &&
+                       reservation.TryConsume(_inventory, cost.Id, (int)cost.Amount);
             }
-
-            public bool TryPay(IResourceModel cost) => _inventory.TryConsume(cost.Id, (int)cost.Amount);
 
             public RewardAvailability CheckReward(IResourceModel reward, Func<string, bool> isAssigned = null) =>
                 IsValidCost(reward) ? RewardAvailability.Available : RewardAvailability.Invalid;
@@ -814,6 +805,9 @@ namespace Core.Tests.EditMode
                     : new JObject
                     {
                         ["value"] = new JArray(resource.Type, resource.Id, resource.Amount),
+                        [nameof(ResourceModel.Type)] = resource.Type,
+                        [nameof(ResourceModel.Id)] = resource.Id,
+                        [nameof(ResourceModel.Amount)] = resource.Amount,
                         ["Options"] = JValue.CreateNull()
                     };
                 data.WriteTo(writer);

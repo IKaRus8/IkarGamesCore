@@ -49,9 +49,63 @@ Define resource types as string constants in the consuming project. `IResourceMo
 
 ## Example
 
-The Edit Mode example wires custom currency and inventory handlers into purchases and rewards and checks balances, items, and pending rewards after reopening the save file. Use `PurchaseCostHandlers.CheckFormat` to validate price rows and grouped totals during catalog loading. `IPurchaseService.Check` also checks whether the player can pay. [CustomEconomyTests.cs](Tests/EditMode/CustomEconomyTests.cs)
+The v2.0.0 Edit Mode example wires custom currency and inventory handlers into purchases and rewards and checks balances, items, and pending rewards after reopening the save file. Use `PurchaseCostHandlers.CheckFormat` to validate price rows and grouped totals during catalog loading. `IPurchaseService.Check` also checks whether the player can pay. [v2.0.0 economy tests](https://github.com/IKaRus8/IkarGamesCore/blob/v2.0.0/Tests/EditMode/CustomEconomyTests.cs)
 
 `BuyButton.Initialize` accepts an optional function that maps resource IDs to TMP sprite names. The button uses the resource ID as the default sprite name. Use `SubscribeChanged` on `IModifierSystem<TStat>` to observe changes and dispose the subscription with its owner.
+
+## Economy upgrade for the upcoming 3.0
+
+This section describes the economy API in the current checkout. Use the published `v2.0.0` pin above for v2 consumers.
+
+### Purchase and reward handlers
+
+Replace `CanPay` and `TryPay` on `IPurchaseCostHandler` with `TryReserve(IResourceModel cost, PurchaseReservation reservation)`. Keep `IsValidCost` independent of the current balance. Call `PurchaseCostHandlers.CheckFormat(price, productId)` when loading a catalog. It validates the source rows and totals grouped by resource type and ID before any balance checks. [Cost handler contract](Domain/Purchase/Interfaces/IPurchaseCostHandler.cs)
+
+The wallet and inventory handlers below use the same reservation as the other cost handlers. The examples use the `Timber` wallet and the `equipment.tool` consumable stack from the economy tests. [Economy tests](Tests/EditMode/CustomEconomyTests.cs)
+
+```csharp
+// Wallet handler with an ICurrenciesController field named _currencies.
+public IEnumerable<string> SupportedTypes { get; } = new[] { "Timber" };
+public bool IsValidCost(IResourceModel cost) => cost.Id == "wood";
+
+public bool TryReserve(IResourceModel cost, PurchaseReservation reservation) =>
+    _currencies.TryReserveSpend(cost.Id, cost.Amount, reservation.Currencies);
+```
+
+```csharp
+// Inventory handler with an IInventory field named _inventory backed by Core.Inventory.Inventory.
+public IEnumerable<string> SupportedTypes { get; } = new[] { "equipment.tool" };
+public bool IsValidCost(IResourceModel cost) =>
+    cost.Id == "hammer" && cost.Amount is >= 1 and <= 6 && cost.Amount % 1 == 0;
+
+public bool TryReserve(IResourceModel cost, PurchaseReservation reservation) =>
+    _inventory.TryGet<ToolItem>(cost.Id, out _) &&
+    reservation.TryConsume(_inventory, cost.Id, (int)cost.Amount);
+```
+
+`ToolItem` is the project's `ConsumableInventoryItem` subtype. Bind the same `ISaveService` instance to purchases, every owner that reserves a cost, the reward and pending reward services, and the inventory that holds the items. This puts every staged change in the same preparation. [Save ownership check](Domain/Rewards/PendingRewardService.cs)
+
+For a project-owned resource, use `reservation.Get<T>(key, defaultValue)` and `reservation.Set(key, value)` with a nonblank key outside the `save.` prefix. Reserve the full amount against the prepared balance and return `false` if it cannot be covered. Keep the reservation within the synchronous cost handler. Stage immutable values or copies and leave direct mutations and notifications to the owner after acceptance. [Reservation API](Domain/Purchase/PurchaseReservation.cs)
+
+For direct debits outside a purchase, use `ICurrency.TrySpend` to spend the full amount or leave the balance unchanged. A currency reward handler should return `_currencies.GetCurrency(reward.Id).TryAdd(reward.Amount)` from `TryApplyReward` so a rejected credit remains pending. Both operations accept zero without a balance change. [Currency contract](Domain/Currencies/Interfaces/ICurrency.cs)
+
+The actual balance change must equal the requested amount for a whole-unit operation. For a fractional operation, the allowed error is 0.001% of that operation's amount. A purchase uses the amount of one grouped `(Type, Id)` row per reservation. Different cost types that draw from the same wallet reserve separate amounts against its prepared balance. If every row in a price group uses whole units, its total must be exactly representable. A group containing fractional rows can round by at most 0.001% of its smallest source row, so grouping cannot absorb a small cost. [Currency reservation](Domain/Currencies/CurrencyReservation.cs) · [Price grouping](Domain/Purchase/ResourcePrice.cs)
+
+### Purchase results and save services
+
+`Check` and `Buy` share the same preparation. `Check` discards the prepared changes. On acceptance, `Buy` applies the payment and queues the rewards under one `TransactionId`, then publishes wallet changes and attempts `Flush`. `IsSuccess` and `TransactionId` report acceptance in memory even if a subscriber or `Flush` throws. If the logger also throws while reporting either failure, the purchase remains accepted, and a logging failure during notification leaves later subscribers and the flush attempt intact. Retry only `Flush` after a write failure. An outer `StageBatch` defers writing until a flush outside the group. [Purchase flow](Domain/Purchase/PurchaseService.cs) · [Purchase regression tests](Tests/EditMode/AtomicPurchaseTests.cs)
+
+Custom `ISaveService` implementations must expose `IsPreparingChanges` and implement synchronous `TryStage(Func<bool>)`. During preparation, reads see staged writes. Preserve earlier pending values on `false` or exception, and retain the new writes for `Flush` only on `true`. Defer `Flush` during preparation, reject `Delete`, `DeleteAll`, and nested `TryStage`, and keep accepted writes pending if a flush fails. [Save contract](Domain/Saves/Interfaces/ISaveService.cs)
+
+### Existing saves and JSON converters
+
+Inventory and pending rewards still use `save.inventory`. The currency ID `inventory` is rejected before it can use that key. Existing wallet keys and supported v2 save data require no migration. Invalid saved currency amounts start at zero in memory and stay untouched on disk until a successful change is saved. [Currency storage](Domain/Currencies/CurrenciesController.cs)
+
+Keep the v2 `InventoryItem` converter registered if it reads your custom items or legacy discriminators. A converter that handles the base `InventoryItem` type takes precedence over the built-in reader, so it must handle the ordinary and choice pending reward formats present in the same inventory. Without that converter, `JsonSaveStore` reads the standard `core.pending-reward` entry directly. [JSON save store](Domain/Saves/JsonSaveStore.cs) · [Save round-trip tests](Tests/EditMode/CustomEconomyTests.cs)
+
+A custom `ResourceModel` converter can use a compact JSON format for ordinary rewards and for options inside a choice. The built-in pending reward reader selects `ChoiceReward` as the deserialization target when it sees an `Options` array, a nonblank string `Type`, an empty `Id`, and a numeric `Amount` of 1. A matching `ChoiceReward` converter can handle that shape. For a custom choice format without those markers, the reader selects `ResourceModel`. Your converter for that type must recognize the custom choice and return a `ChoiceReward`. You can also handle the entire pending entry in your `InventoryItem` converter. [Converter round-trip tests](Tests/EditMode/CustomEconomyTests.cs)
+
+Verify the current checkout with the [standalone integration project](Documentation~/Integration~/README.md) and reopen a copy of a v2 save using your production converters.
 
 ## Run package tests
 

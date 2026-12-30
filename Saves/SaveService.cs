@@ -41,6 +41,8 @@ namespace Core.Saves
         }
 
         /// <inheritdoc />
+        public bool IsPreparingChanges => _store.IsPreparingChanges;
+        /// <inheritdoc />
         public T Get<T>(string key, T defaultValue = default) => _store.Get(key, defaultValue);
 
         /// <inheritdoc />
@@ -58,6 +60,8 @@ namespace Core.Saves
         /// <inheritdoc />
         public void StageBatch(Action operation) => _store.StageBatch(operation);
 
+        /// <inheritdoc />
+        public bool TryStage(Func<bool> prepare) => _store.TryStage(prepare);
         /// <inheritdoc />
         public void Flush() => _store.Flush();
 

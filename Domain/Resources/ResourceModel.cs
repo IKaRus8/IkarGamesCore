@@ -5,6 +5,8 @@ namespace Core.Resources
 {
     public class ResourceModel : IResourceModel
     {
+        internal const double FractionalAmountRelativeTolerance = 1e-5;
+
         public string Id { get; }
         public string Type { get; }
         public float Amount { get; }

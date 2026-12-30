@@ -6,6 +6,7 @@ using Core.Resources.Interfaces;
 using Core.Rewards.Interfaces;
 using Core.Saves.Interfaces;
 using Core.Utilities.Tools.Logger;
+using InventoryStore = Core.Inventory.Inventory;
 
 namespace Core.Rewards
 {
@@ -18,6 +19,14 @@ namespace Core.Rewards
         {
             _inventory = inventory;
             _saves = saves;
+        }
+
+        internal void EnsureSaveService(ISaveService saves)
+        {
+            if (!ReferenceEquals(_saves, saves))
+                throw new ArgumentException("Purchase and pending rewards must use the same save service.", nameof(saves));
+            if (_inventory is InventoryStore store)
+                store.EnsureSaveService(saves);
         }
 
         public string Add(IResourceModel reward, string source = null)

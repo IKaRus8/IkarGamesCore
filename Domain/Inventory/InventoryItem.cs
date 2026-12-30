@@ -26,6 +26,13 @@ namespace Core.Inventory
     {
         public int Amount;
 
+        internal ConsumableInventoryItem WithAmount(int amount)
+        {
+            var copy = (ConsumableInventoryItem)MemberwiseClone();
+            copy.Amount = amount;
+            return copy;
+        }
+
         protected ConsumableInventoryItem()
         {
         }

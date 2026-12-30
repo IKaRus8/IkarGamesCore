@@ -5,10 +5,13 @@ namespace Core.Purchase.Interfaces
     /// </summary>
     public interface IPurchaseService
     {
-        /// <summary>Проверяет продукт, его содержимое и баланс без списания.</summary>
+        /// <summary>Проверяет продукт, награды и всю цену без списания, записи и уведомлений.</summary>
         PurchaseResult Check(IProduct product);
 
-        /// <summary>Повторно проверяет продукт и выполняет покупку.</summary>
+        /// <summary>
+        /// Повторно проверяет продукт и принимает покупку. Успех с ID транзакции означает,
+        /// что оплата и награды приняты. При ошибке записи повторяют Flush сохранения.
+        /// </summary>
         PurchaseResult Buy(IProduct product);
     }
 }

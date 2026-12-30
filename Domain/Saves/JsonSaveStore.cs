@@ -20,6 +20,8 @@ namespace Core.Saves
         private Dictionary<string, object> _pending = new();
         private Dictionary<string, object> _writing;
         private int _batchDepth;
+        /// <inheritdoc />
+        public bool IsPreparingChanges { get; private set; }
 
         /// <summary>Открывает сохранение по указанному пути с конвертерами потребителя.</summary>
         public JsonSaveStore(string filePath, params JsonConverter[] converters)
@@ -61,7 +63,7 @@ namespace Core.Saves
             if (!IsValidKey(key, nameof(Delete)))
                 return;
 
-            EnsureNotWriting();
+            EnsureCanDelete();
             if (_file.Values.ContainsKey(key))
             {
                 var next = (JObject)_file.Values.DeepClone();
@@ -74,15 +76,15 @@ namespace Core.Saves
         /// <inheritdoc />
         public void DeleteAll()
         {
-            EnsureNotWriting();
+            EnsureCanDelete();
             _file.Clear();
             _pending.Clear();
         }
 
-        private void EnsureNotWriting()
+        private void EnsureCanDelete()
         {
-            if (_writing != null)
-                throw new InvalidOperationException("Cannot delete saved values during serialization.");
+            if (_writing != null || IsPreparingChanges)
+                throw new InvalidOperationException("Cannot delete saved values during serialization or isolated preparation.");
         }
 
         /// <inheritdoc />
@@ -100,9 +102,32 @@ namespace Core.Saves
         }
 
         /// <inheritdoc />
+        public bool TryStage(Func<bool> prepare)
+        {
+            if (IsPreparingChanges || _writing != null)
+                throw new InvalidOperationException("Cannot prepare isolated changes during preparation or serialization.");
+
+            var previous = _pending;
+            _pending = new Dictionary<string, object>(previous);
+            IsPreparingChanges = true;
+            var accepted = false;
+            try
+            {
+                accepted = prepare();
+                return accepted;
+            }
+            finally
+            {
+                if (!accepted)
+                    _pending = previous;
+                IsPreparingChanges = false;
+            }
+        }
+
+        /// <inheritdoc />
         public void Flush()
         {
-            if (_batchDepth > 0 || _writing != null || _pending.Count == 0)
+            if (_batchDepth > 0 || IsPreparingChanges || _writing != null || _pending.Count == 0)
                 return;
 
             _writing = _pending;
@@ -174,7 +199,6 @@ namespace Core.Saves
                 if (converter?.CanRead == true)
                     return token?.ToObject(targetType, serializer) as IResourceModel
                         ?? throw new JsonSerializationException("Invalid pending reward resource.");
-
 
                 if (token is not JObject reward ||
                     reward[nameof(ResourceModel.Type)] is not JValue { Type: JTokenType.String } type ||

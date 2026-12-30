@@ -47,8 +47,8 @@ namespace Core.Inventory
                 return;
             }
 
-            items[item.Id] = item;
-            SaveItems(items);
+            var updated = new Dictionary<string, InventoryItem>(items, items.Comparer) { [item.Id] = item };
+            SaveItems(updated);
         }
 
         public bool TryConsume(string id, int amount = 1)
@@ -60,12 +60,21 @@ namespace Core.Inventory
             if (!items.TryGetValue(id, out var item) || item is not ConsumableInventoryItem stack || stack.Amount < amount)
                 return false;
 
-            stack.Amount -= amount;
-            if (stack.Amount == 0)
-                items.Remove(id);
+            var updated = new Dictionary<string, InventoryItem>(items, items.Comparer);
+            var remaining = stack.Amount - amount;
+            if (remaining == 0)
+                updated.Remove(id);
+            else
+                updated[id] = stack.WithAmount(remaining);
 
-            SaveItems(items);
+            SaveItems(updated);
             return true;
+        }
+
+        internal void EnsureSaveService(ISaveService saves)
+        {
+            if (!ReferenceEquals(_saveService, saves))
+                throw new ArgumentException("Purchase and inventory must use the same save service.", nameof(saves));
         }
 
         public IReadOnlyCollection<TItem> GetAll<TItem>() where TItem : InventoryItem

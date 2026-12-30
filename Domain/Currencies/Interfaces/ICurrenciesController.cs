@@ -7,17 +7,17 @@ namespace Core.Currencies.Interfaces
     public interface ICurrenciesController
     {
         /// <summary>
-        /// Увеличивает баланс валюты по правилам <see cref="ICurrency.Add"/>.
+        /// Увеличивает баланс валюты.
         /// </summary>
         void AddCurrency(string id, float amount);
 
         /// <summary>
-        /// Уменьшает баланс валюты по правилам <see cref="ICurrency.Remove"/>.
+        /// Уменьшает баланс валюты, не опуская его ниже нуля.
         /// </summary>
         void RemoveCurrency(string id, float amount);
 
         /// <summary>
-        /// Проверяет возможность списания по правилам <see cref="ICurrency.IsEnough"/>.
+        /// Проверяет, хватает ли валюты.
         /// </summary>
         bool IsEnough(string id, float amount);
 
@@ -25,5 +25,11 @@ namespace Core.Currencies.Interfaces
         /// Возвращает модель валюты для чтения и изменения баланса и подписки на его изменения.
         /// </summary>
         ICurrency GetCurrency(string id);
+
+        /// <summary>
+        /// Резервирует списание с кошелька этого контроллера в общем сохранении покупки.
+        /// Учитывает уже подготовленные списания с этого кошелька. Подтверждение выполняет покупка.
+        /// </summary>
+        bool TryReserveSpend(string id, float amount, CurrencyReservation reservation);
     }
 }
