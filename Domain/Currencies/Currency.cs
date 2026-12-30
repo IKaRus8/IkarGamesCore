@@ -22,8 +22,6 @@ namespace Core.Currencies
             _balance = new Balance(IsValidAmount(startValue) ? startValue : 0f);
         }
 
-        public void Add(float amount) => TryAdd(amount);
-
         public bool TryAdd(float amount)
         {
             if (!IsValidAmount(amount))

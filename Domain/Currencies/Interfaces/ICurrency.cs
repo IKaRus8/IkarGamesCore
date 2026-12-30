@@ -20,11 +20,6 @@ namespace Core.Currencies.Interfaces
         IReadOnlyValue<float> ValueRx { get; }
 
         /// <summary>
-        /// Пополняет баланс по правилам <see cref="TryAdd"/> без возврата результата.
-        /// </summary>
-        void Add(float amount);
-
-        /// <summary>
         /// Пополняет баланс и сообщает об успехе. Ноль допустим без изменения баланса.
         /// Отклоняет отрицательную, неконечную сумму, переполнение и недопустимую погрешность.
         /// </summary>

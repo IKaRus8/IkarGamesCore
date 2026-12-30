@@ -117,7 +117,7 @@ namespace Core.Tests.EditMode
                     var purchases = new PurchaseService(new PurchaseCostHandlers(new[] { wood }), rewards, pending, saves);
                     var product = new Product("carpentry", new IResourceModel[] { Wood(ordinaryAmount), choice },
                         new ResourcePrice(new[] { Wood(2f) }));
-                    currencies.AddCurrency(WoodId, 8f);
+                    Assert.That(currencies.TryAddCurrency(WoodId, 8f), Is.True);
 
                     var purchase = purchases.Buy(product);
                     Assert.That(purchase.IsSuccess, Is.True);
@@ -360,10 +360,10 @@ namespace Core.Tests.EditMode
                 var saves = new JsonSaveStore(file, new CustomItemConverter());
                 using (var currencies = new CurrenciesController(saves))
                 {
-                    Assert.Throws<ArgumentException>(() => currencies.AddCurrency("inventory", 1f));
+                    Assert.Throws<ArgumentException>(() => currencies.TryAddCurrency("inventory", 1f));
                     Assert.That(saves.Exists("save.inventory"), Is.False);
-                    currencies.AddCurrency(WoodId, 8f);
-                    currencies.AddCurrency("Inventory", 5f);
+                    Assert.That(currencies.TryAddCurrency(WoodId, 8f), Is.True);
+                    Assert.That(currencies.TryAddCurrency("Inventory", 5f), Is.True);
 
                     var inventory = new InventoryStore(saves);
                     inventory.Set(new ToolItem(ToolId, 2));

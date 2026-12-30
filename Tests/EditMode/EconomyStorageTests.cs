@@ -28,7 +28,7 @@ namespace Core.Tests.EditMode
                 Assert.That(gold.ValueRx.Value, Is.EqualTo(5f));
                 Assert.That(saves.Writes, Is.Empty);
 
-                currencies.AddCurrency("gold", 2f);
+                Assert.That(currencies.TryAddCurrency("gold", 2f), Is.True);
 
                 Assert.That(gold.ValueRx.Value, Is.EqualTo(7f));
                 Assert.That(currencies.IsEnough("gold", 7f), Is.True);
@@ -46,7 +46,7 @@ namespace Core.Tests.EditMode
                 currencies.Dispose();
             }
 
-            gold.Add(1f);
+            Assert.That(gold.TryAdd(1f), Is.True);
 
             Assert.That(gold.ValueRx.Value, Is.EqualTo(1f));
             Assert.That(saves.Writes.Count, Is.EqualTo(2));
@@ -64,7 +64,7 @@ namespace Core.Tests.EditMode
             TestDelegate[] operations =
             {
                 () => currencies.GetCurrency(id),
-                () => currencies.AddCurrency(id, 1f),
+                () => currencies.TryAddCurrency(id, 1f),
                 () => currencies.RemoveCurrency(id, 1f),
                 () => currencies.IsEnough(id, 1f)
             };

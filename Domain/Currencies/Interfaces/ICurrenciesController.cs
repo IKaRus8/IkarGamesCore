@@ -7,9 +7,9 @@ namespace Core.Currencies.Interfaces
     public interface ICurrenciesController
     {
         /// <summary>
-        /// Увеличивает баланс валюты.
+        /// Пополняет баланс валюты по ID и возвращает результат <see cref="ICurrency.TryAdd"/>.
         /// </summary>
-        void AddCurrency(string id, float amount);
+        bool TryAddCurrency(string id, float amount);
 
         /// <summary>
         /// Уменьшает баланс валюты, не опуская его ниже нуля.

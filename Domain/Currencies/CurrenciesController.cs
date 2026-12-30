@@ -16,7 +16,8 @@ namespace Core.Currencies
             _saveService = saveService;
         }
 
-        public void AddCurrency(string id, float amount) => GetOrCreate(id).Add(amount);
+        /// <inheritdoc />
+        public bool TryAddCurrency(string id, float amount) => GetOrCreate(id).TryAdd(amount);
 
         public void RemoveCurrency(string id, float amount) => GetOrCreate(id).Remove(amount);
 
