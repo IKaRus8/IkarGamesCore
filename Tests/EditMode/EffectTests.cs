@@ -61,29 +61,30 @@ namespace Core.Tests.EditMode
         }
 
         [Test]
-        public void ChangesIdentifyTheirOwnerAndTargetAfterStateIsCommitted()
+        public void ChangesIdentifyTheirTargetAfterStateIsCommitted()
         {
             using var bus = new EventBus();
             var system = new EffectStore(bus);
-            var other = new EffectStore(bus);
             var target = Guid.NewGuid();
             var otherTarget = Guid.NewGuid();
+            var published = new List<Guid>();
             var observed = new List<int>();
             using var subscription = bus.Subscribe<EffectsChanged>(change =>
             {
-                if (change.OwnerId == system.OwnerId && change.TargetId == target)
+                published.Add(change.TargetId);
+                if (change.TargetId == target)
                 {
                     observed.Add(system.GetEffects(target).Count);
                 }
             });
 
-            other.ApplyEffect(target, "effect", 1, 1, 1);
             system.ApplyEffect(otherTarget, "effect", 1, 1, 1);
             system.ApplyEffect(target, "effect", 1, 1, 1);
             system.ApplyEffect(target, "another", 1, 1, 1);
             var expired = system.AdvanceDurations(target);
 
             Assert.That(expired, Is.EqualTo(2));
+            Assert.That(published, Is.EqualTo(new[] { otherTarget, target, target, target }));
             Assert.That(observed, Is.EqualTo(new[] { 1, 2, 0 }));
         }
 

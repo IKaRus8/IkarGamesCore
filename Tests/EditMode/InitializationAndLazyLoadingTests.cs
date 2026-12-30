@@ -185,34 +185,31 @@ namespace Core.Tests.EditMode
         {
             using var bus = new EventBus();
             var initializer = new ProjectInitializer(bus);
-            var other = new ProjectInitializer(bus);
             using var restart = bus.Subscribe<InitializationProgressChanged>(change =>
             {
-                if (change.OwnerId == initializer.OwnerId && change.AttemptId == 1)
+                if (change.AttemptId == 1)
                 {
                     initializer.InitializeAsync().GetAwaiter().GetResult();
                 }
             });
-            var delivered = new List<(Guid OwnerId, long AttemptId, float Progress)>();
+            var delivered = new List<(long AttemptId, float Progress)>();
             var observed = new List<float> { initializer.Progress };
             using var subscription = bus.Subscribe<InitializationProgressChanged>(change =>
             {
-                delivered.Add((change.OwnerId, change.AttemptId, change.Progress));
-                if (change.OwnerId == initializer.OwnerId && change.AttemptId == initializer.AttemptId)
+                delivered.Add((change.AttemptId, change.Progress));
+                if (change.AttemptId == initializer.AttemptId)
                 {
                     observed.Add(initializer.Progress);
                 }
             });
 
-            other.InitializeAsync().GetAwaiter().GetResult();
             initializer.InitializeAsync().GetAwaiter().GetResult();
 
             Assert.That(delivered, Is.EqualTo(new[]
             {
-                (other.OwnerId, 1L, 1f),
-                (initializer.OwnerId, 2L, 0f),
-                (initializer.OwnerId, 2L, 1f),
-                (initializer.OwnerId, 1L, 1f)
+                (2L, 0f),
+                (2L, 1f),
+                (1L, 1f)
             }));
             Assert.That(observed, Is.EqualTo(new[] { 0f, 0f, 1f }));
         }

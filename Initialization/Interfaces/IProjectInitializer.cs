@@ -1,4 +1,3 @@
-using System;
 using Cysharp.Threading.Tasks;
 
 namespace Core.Initialization.Interfaces
@@ -8,9 +7,6 @@ namespace Core.Initialization.Interfaces
     /// </summary>
     public interface IProjectInitializer
     {
-        /// <summary>Идентификатор владельца для фильтрации уведомлений о прогрессе.</summary>
-        Guid OwnerId { get; }
-
         /// <summary>Номер текущей попытки, равный нулю до первого запуска.</summary>
         long AttemptId { get; }
 

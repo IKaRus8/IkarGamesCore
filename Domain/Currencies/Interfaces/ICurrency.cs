@@ -1,5 +1,3 @@
-using System;
-
 namespace Core.Currencies.Interfaces
 {
     /// <summary>
@@ -12,9 +10,6 @@ namespace Core.Currencies.Interfaces
     /// </remarks>
     public interface ICurrency
     {
-        /// <summary>Идентификатор экземпляра кошелька. Сохраняется на время жизни экземпляра.</summary>
-        Guid OwnerId { get; }
-
         /// <summary>
         /// Идентификатор валюты.
         /// </summary>

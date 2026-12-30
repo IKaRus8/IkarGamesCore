@@ -8,15 +8,11 @@ namespace Core.EffectSystem
     /// </summary>
     public readonly struct EffectsChanged
     {
-        /// <summary>Идентификатор экземпляра системы эффектов.</summary>
-        public Guid OwnerId { get; }
-
         /// <summary>Идентификатор цели, эффекты которой изменились.</summary>
         public Guid TargetId { get; }
 
-        internal EffectsChanged(Guid ownerId, Guid targetId)
+        internal EffectsChanged(Guid targetId)
         {
-            OwnerId = ownerId;
             TargetId = targetId;
         }
     }

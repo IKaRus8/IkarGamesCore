@@ -13,9 +13,6 @@ namespace Core.Initialization
         private readonly IEventBus _eventBus;
 
         /// <inheritdoc />
-        public Guid OwnerId { get; } = Guid.NewGuid();
-
-        /// <inheritdoc />
         public long AttemptId { get; private set; }
 
         /// <inheritdoc />
@@ -24,7 +21,7 @@ namespace Core.Initialization
         /// <summary>Создаёт инициализатор с этапами запуска и общей шиной уведомлений.</summary>
         public ProjectInitializer(IEventBus eventBus, params InitializationStep[][] phases)
         {
-            _eventBus = eventBus ?? throw new ArgumentNullException(nameof(eventBus));
+            _eventBus = eventBus;
             _phases = phases;
         }
 
@@ -78,7 +75,7 @@ namespace Core.Initialization
             }
 
             Progress = progress;
-            _eventBus.Publish(new InitializationProgressChanged(OwnerId, attemptId, progress));
+            _eventBus.Publish(new InitializationProgressChanged(attemptId, progress));
         }
     }
 }

@@ -366,9 +366,9 @@ namespace Core.Tests.EditMode
             using var bus = new EventBus();
             using var currencies = new CurrenciesController(saves, bus);
             ICurrency wallet = null;
-            var observed = new List<(Guid OwnerId, float Balance)>();
+            var observed = new List<(string CurrencyId, float Balance)>();
             using var subscription = bus.Subscribe<CurrencyBalanceChanged>(change =>
-                observed.Add((change.OwnerId, change.Balance)));
+                observed.Add((change.CurrencyId, change.Balance)));
 
             bool ReadWallet()
             {
@@ -389,7 +389,7 @@ namespace Core.Tests.EditMode
             Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(4f));
             Assert.That(wallet.TryAdd(2f), Is.True);
             Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(6f));
-            Assert.That(observed, Is.EqualTo(new[] { (wallet.OwnerId, 4f), (wallet.OwnerId, 6f) }));
+            Assert.That(observed, Is.EqualTo(new[] { ("gold", 4f), ("gold", 6f) }));
         }
 
         private ISaveService OpenSaveService(StoreKind store) => store switch
@@ -519,7 +519,7 @@ namespace Core.Tests.EditMode
                 var observed = new List<(float Gold, float Gems)>();
                 using var subscription = bus.Subscribe<CurrencyBalanceChanged>(change =>
                 {
-                    if (change.OwnerId == gold.OwnerId)
+                    if (change.CurrencyId == "gold")
                         observed.Add((change.Balance, gems.Balance));
                 });
                 var failedParticipantNotifications = 0;
@@ -539,6 +539,7 @@ namespace Core.Tests.EditMode
                 Assert.That(saves.Get<int>("stored"), Is.EqualTo(1));
                 Assert.That(saves.Get<float>("save.gold"), Is.EqualTo(7f));
                 Assert.That(saves.Get<float>("save.gems"), Is.EqualTo(6f));
+                Assert.That(gold.Balance, Is.EqualTo(7f));
                 Assert.That(failedParticipantNotifications, Is.Zero);
                 Assert.That(observed, Is.EqualTo(new[] { (7f, 6f) }));
                 Assert.That(logger.Errors, Has.Count.EqualTo(1));

@@ -96,36 +96,46 @@ namespace Core.Tests.EditMode
         }
 
         [Test]
-        public void BulkRemovalPublishesCommittedChangesForTheMatchingOwnerAndEntity()
+        public void BulkRemovalPublishesCommittedChangesForTheMatchingEntityAndStat()
         {
             using var bus = new EventBus();
             var modifiers = new ModifierSystem<TestStat>(IsPercentStat, bus);
-            var other = new ModifierSystem<TestStat>(IsPercentStat, bus);
             var first = new StatModifierModel<TestStat>("a", 3f, TestStat.Distance, ModifierOperation.AddFlat, ModifierSource.Item);
             var second = new StatModifierModel<TestStat>("b", 2f, TestStat.Distance, ModifierOperation.AddFlat, ModifierSource.Item);
+            var duration = new StatModifierModel<TestStat>("duration", 4f, TestStat.Duration, ModifierOperation.AddFlat,
+                ModifierSource.Item);
             modifiers.AddModifier("target", first);
             modifiers.AddModifier("target", second);
+            modifiers.AddModifier("target", duration);
             modifiers.AddModifier("other-target", first);
-            other.AddModifier("target", first);
-            var changes = new List<(string ModifierId, ModifierChangeType ChangeType, float Value)>();
+            var published = new List<(string EntityId, TestStat Stat)>();
+            var changes = new List<(string ModifierId, ModifierSource Source, ModifierChangeType ChangeType, float Value)>();
             using var subscription = bus.Subscribe<StatModifierChanged<TestStat>>(change =>
             {
-                if (change.OwnerId == modifiers.OwnerId && change.EntityId == "target")
+                published.Add((change.EntityId, change.Stat));
+                if (change.EntityId == "target" && change.Stat == TestStat.Distance)
                 {
                     var value = modifiers.Calculate("target", TestStat.Distance, 10f);
-                    changes.Add((change.ModifierId, change.ChangeType, value));
+                    changes.Add((change.ModifierId, change.Source, change.ChangeType, value));
                 }
             });
 
-            other.RemoveModifier("target", first.Id);
-            modifiers.RemoveModifier("other-target", first.Id);
+            Assert.That(modifiers.RemoveModifier("other-target", first.Id), Is.True);
+            Assert.That(modifiers.RemoveModifier("target", duration.Id), Is.True);
             var removed = modifiers.RemoveModifiersBySource("target", ModifierSource.Item);
 
             Assert.That(removed, Is.EqualTo(2));
+            Assert.That(published, Is.EqualTo(new[]
+            {
+                ("other-target", TestStat.Distance),
+                ("target", TestStat.Duration),
+                ("target", TestStat.Distance),
+                ("target", TestStat.Distance)
+            }));
             Assert.That(changes, Is.EquivalentTo(new[]
             {
-                (first.Id, ModifierChangeType.Removed, 10f),
-                (second.Id, ModifierChangeType.Removed, 10f)
+                ("a", ModifierSource.Item, ModifierChangeType.Removed, 10f),
+                ("b", ModifierSource.Item, ModifierChangeType.Removed, 10f)
             }));
         }
 

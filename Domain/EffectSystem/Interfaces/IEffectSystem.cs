@@ -6,11 +6,11 @@ namespace Core.EffectSystem.Interfaces
     /// <summary>
     /// Владеет действующими эффектами целей и правилами их накопления и истечения.
     /// </summary>
+    /// <remarks>
+    /// Изменения публикуются как <see cref="EffectsChanged"/> с идентификатором цели.
+    /// </remarks>
     public interface IEffectSystem
     {
-        /// <summary>Идентификатор владельца для фильтрации уведомлений <see cref="EffectsChanged"/>.</summary>
-        Guid OwnerId { get; }
-
         /// <summary>
         /// Применяет эффект или обновляет состояние эффекта с тем же идентификатором у цели.
         /// </summary>

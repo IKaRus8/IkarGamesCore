@@ -42,7 +42,7 @@ namespace Core.Tests.EditMode
             effects.ApplyEffect(target, "effect", 1, 1, 1);
 
             Assert.That(changes, Has.Count.EqualTo(1));
-            Assert.That((changes[0].OwnerId, changes[0].TargetId), Is.EqualTo((effects.OwnerId, target)));
+            Assert.That(changes[0].TargetId, Is.EqualTo(target));
         }
 
         [Test]

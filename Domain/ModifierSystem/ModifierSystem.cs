@@ -13,13 +13,10 @@ namespace Core.ModifierSystem
 
         private readonly IEventBus _eventBus;
 
-        /// <inheritdoc />
-        public Guid OwnerId { get; } = Guid.NewGuid();
-
         /// <summary>Создаёт систему модификаторов, публикующую изменения в общей шине.</summary>
         public ModifierSystem(Func<TStat, bool> isPercentStat, IEventBus eventBus)
         {
-            _eventBus = eventBus ?? throw new ArgumentNullException(nameof(eventBus));
+            _eventBus = eventBus;
             _modifierControllers = new Dictionary<string, ModifierController<TStat>>();
             _calculator = new StatModifierCalculator<TStat>(isPercentStat);
         }
@@ -188,7 +185,6 @@ namespace Core.ModifierSystem
         private void PublishChanged(string entityId, IStatModifierModel<TStat> modifier, ModifierChangeType changeType)
         {
             _eventBus.Publish(new StatModifierChanged<TStat>(
-                OwnerId,
                 entityId,
                 modifier.Id,
                 modifier.Stat,

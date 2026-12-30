@@ -12,9 +12,6 @@ namespace Core.Currencies
         private readonly Action<float> _stageValue;
 
         /// <inheritdoc />
-        public Guid OwnerId { get; } = Guid.NewGuid();
-
-        /// <inheritdoc />
         public string Id { get; }
 
         /// <inheritdoc />
@@ -26,7 +23,7 @@ namespace Core.Currencies
         internal Currency(string id, IEventBus eventBus, float startValue, Action<float> stageValue)
         {
             Id = id;
-            _eventBus = eventBus ?? throw new ArgumentNullException(nameof(eventBus));
+            _eventBus = eventBus;
             _stageValue = stageValue;
             Balance = IsValidAmount(startValue) ? startValue : 0f;
         }
@@ -117,6 +114,6 @@ namespace Core.Currencies
         internal void AcceptBalance(float value) => Balance = value;
 
         internal void PublishBalance(float value) =>
-            _eventBus.Publish(new CurrencyBalanceChanged(OwnerId, Id, value));
+            _eventBus.Publish(new CurrencyBalanceChanged(Id, value));
     }
 }

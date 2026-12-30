@@ -24,8 +24,9 @@ namespace Core.Currencies.Interfaces
         bool IsEnough(string id, float amount);
 
         /// <summary>
-        /// Возвращает экземпляр кошелька для чтения и изменения баланса. Его <see cref="ICurrency.OwnerId"/>
-        /// позволяет отбирать события <see cref="CurrencyBalanceChanged"/> этого кошелька.
+        /// Возвращает кошелёк для чтения и изменения баланса валюты. Повторный запрос той же валюты
+        /// через этот контроллер возвращает тот же кошелёк. Для отбора уведомлений используйте
+        /// <see cref="CurrencyBalanceChanged.CurrencyId"/>.
         /// </summary>
         ICurrency GetCurrency(string id);
 

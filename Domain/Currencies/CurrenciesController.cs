@@ -23,7 +23,7 @@ namespace Core.Currencies
         public CurrenciesController(ISaveService saveService, IEventBus eventBus)
         {
             _saveService = saveService;
-            _eventBus = eventBus ?? throw new ArgumentNullException(nameof(eventBus));
+            _eventBus = eventBus;
         }
 
         /// <inheritdoc />

@@ -187,7 +187,7 @@ namespace Core.Tests.EditMode
                 snapshots.Add((change.CurrencyId, change.Balance, gold.Balance, gems.Balance,
                     saves.Get<float>("save.gold"), saves.Get<float>("save.gems"),
                     fixture.Pending.GetPendingRewards().SingleOrDefault()?.Source));
-                if (change.OwnerId == gold.OwnerId)
+                if (change.CurrencyId == Gold)
                 {
                     nested.Add(fixture.Purchase.Check(product).Reason);
                     nested.Add(fixture.Purchase.Buy(product).Reason);
@@ -232,12 +232,12 @@ namespace Core.Tests.EditMode
                 var gems = currencies.GetCurrency(Gems);
                 using var failingObserver = bus.Subscribe<CurrencyBalanceChanged>(change =>
                 {
-                    if (change.OwnerId == gold.OwnerId)
+                    if (change.CurrencyId == Gold)
                         throw new InvalidOperationException("test observer failed");
                 });
-                var observed = new List<(Guid OwnerId, float Balance)>();
+                var observed = new List<(string CurrencyId, float Balance)>();
                 using var observer = bus.Subscribe<CurrencyBalanceChanged>(change =>
-                    observed.Add((change.OwnerId, change.Balance)));
+                    observed.Add((change.CurrencyId, change.Balance)));
                 var fixture = CreatePurchase(saves, Wallet(currencies, "coins"));
                 var temporaryPath = Directory.CreateDirectory(path + ".tmp");
                 LogAssert.Expect(LogType.Exception, new Regex("test observer failed"));
@@ -246,7 +246,8 @@ namespace Core.Tests.EditMode
 
                 Assert.That(result.IsSuccess, Is.True);
                 Assert.That(result.TransactionId, Is.Not.Empty);
-                Assert.That(observed, Is.EquivalentTo(new[] { (gold.OwnerId, 6f), (gems.OwnerId, 7f) }));
+                Assert.That((gold.Balance, gems.Balance), Is.EqualTo((6f, 7f)));
+                Assert.That(observed, Is.EquivalentTo(new[] { (Gold, 6f), (Gems, 7f) }));
                 Assert.That(new JsonSaveStore(path).Get<float>("save.gold"), Is.EqualTo(10f));
                 var pending = fixture.Pending.GetPendingRewards().Single();
                 Assert.That(pending.Source, Is.EqualTo(result.TransactionId));
@@ -259,7 +260,7 @@ namespace Core.Tests.EditMode
                 Assert.That((restored.Id, restored.Source), Is.EqualTo((pending.Id, result.TransactionId)));
                 Assert.That(reopened.Get<float>("save.gold"), Is.EqualTo(6f));
                 Assert.That(reopened.Get<float>("save.gems"), Is.EqualTo(7f));
-                Assert.That(observed, Is.EquivalentTo(new[] { (gold.OwnerId, 6f), (gems.OwnerId, 7f) }));
+                Assert.That(observed, Is.EquivalentTo(new[] { (Gold, 6f), (Gems, 7f) }));
             }
             finally
             {

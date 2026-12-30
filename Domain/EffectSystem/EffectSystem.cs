@@ -13,13 +13,10 @@ namespace Core.EffectSystem
 
         private readonly IEventBus _eventBus;
 
-        /// <inheritdoc />
-        public Guid OwnerId { get; } = Guid.NewGuid();
-
         /// <summary>Создаёт систему эффектов, публикующую изменения в общей шине.</summary>
         public EffectSystem(IEventBus eventBus)
         {
-            _eventBus = eventBus ?? throw new ArgumentNullException(nameof(eventBus));
+            _eventBus = eventBus;
             _effectsByTarget = new Dictionary<Guid, Dictionary<string, EffectState>>();
         }
 
@@ -141,7 +138,7 @@ namespace Core.EffectSystem
             return removedCount;
         }
 
-        private void PublishChanged(Guid targetId) => _eventBus.Publish(new EffectsChanged(OwnerId, targetId));
+        private void PublishChanged(Guid targetId) => _eventBus.Publish(new EffectsChanged(targetId));
 
         private Dictionary<string, EffectState> GetOrCreateEffects(Guid targetId)
         {

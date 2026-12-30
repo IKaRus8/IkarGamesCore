@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using Core.Currencies;
 using Core.Currencies.Interfaces;
@@ -45,8 +44,6 @@ namespace Core.Tests.EditMode
 
             Assert.That(currency.Balance, Is.EqualTo(5f));
             Assert.That(observed, Has.Count.EqualTo(1));
-            Assert.That(currency.OwnerId, Is.Not.EqualTo(Guid.Empty));
-            Assert.That(observed[0].OwnerId, Is.EqualTo(currency.OwnerId));
             Assert.That(observed[0].CurrencyId, Is.EqualTo("wood"));
             Assert.That(observed[0].Balance, Is.EqualTo(5f));
         }
@@ -247,27 +244,27 @@ namespace Core.Tests.EditMode
         }
 
         [Test]
-        public void ReopenedScreenReadsCurrentBalanceAndFiltersMessagesByWalletAndCurrency()
+        public void ReopenedScreenReadsCurrentBalanceAndFiltersMessagesByCurrency()
         {
             var storage = new MemorySaveService();
             storage.Seed("save.gold", 100f);
-            var otherStorage = new MemorySaveService();
-            otherStorage.Seed("save.gold", 10f);
             using var bus = new EventBus();
             using var currencies = new CurrenciesController(storage, bus);
-            using var otherCurrencies = new CurrenciesController(otherStorage, bus);
             var gold = currencies.GetCurrency("gold");
-            var otherGold = otherCurrencies.GetCurrency("gold");
             var gems = currencies.GetCurrency("gems");
-            var published = new List<CurrencyBalanceChanged>();
-            using var audit = bus.Subscribe<CurrencyBalanceChanged>(published.Add);
+            var published = new List<(string CurrencyId, float Balance, float StagedBalance)>();
+            using var audit = bus.Subscribe<CurrencyBalanceChanged>(change =>
+                published.Add((change.CurrencyId, change.Balance, storage.Get<float>("save." + change.CurrencyId))));
+
+            Assert.That(currencies.GetCurrency("gold"), Is.SameAs(gold));
+            Assert.That(gems, Is.Not.SameAs(gold));
 
             void OpenScreen(Lifetime lifetime, List<float> shown)
             {
                 shown.Add(gold.Balance);
                 bus.Subscribe<CurrencyBalanceChanged>(change =>
                 {
-                    if (change.OwnerId == gold.OwnerId && change.CurrencyId == gold.Id)
+                    if (change.CurrencyId == gold.Id)
                         shown.Add(gold.Balance);
                 }, lifetime);
             }
@@ -276,12 +273,12 @@ namespace Core.Tests.EditMode
             using var firstLifetime = new Lifetime();
             OpenScreen(firstLifetime, firstScreen);
             Assert.That(firstScreen, Is.EqualTo(new[] { 100f }));
-            Assert.That(otherGold.TryAdd(1f), Is.True);
             Assert.That(gems.TryAdd(2f), Is.True);
             Assert.That(firstScreen, Is.EqualTo(new[] { 100f }));
 
             Assert.That(gold.TrySpend(80f), Is.True);
             Assert.That(gold.TrySpend(21f), Is.False);
+            Assert.That(firstScreen, Is.EqualTo(new[] { 100f, 20f }));
             firstLifetime.Dispose();
             Assert.That(gold.TryAdd(5f), Is.True);
 
@@ -293,14 +290,20 @@ namespace Core.Tests.EditMode
 
             Assert.That(firstScreen, Is.EqualTo(new[] { 100f, 20f }));
             Assert.That(secondScreen, Is.EqualTo(new[] { 25f, 28f }));
-            Assert.That(published, Has.Count.EqualTo(5));
-            Assert.That(gold.OwnerId, Is.Not.EqualTo(otherGold.OwnerId));
-            Assert.That(published[0].OwnerId, Is.EqualTo(otherGold.OwnerId));
-            Assert.That(published[0].CurrencyId, Is.EqualTo("gold"));
-            Assert.That(published[1].OwnerId, Is.EqualTo(gems.OwnerId));
-            Assert.That(published[1].CurrencyId, Is.EqualTo("gems"));
-            Assert.That(storage.Get<float>("save.gold"), Is.EqualTo(28f));
-            Assert.That(otherStorage.Get<float>("save.gold"), Is.EqualTo(11f));
+            Assert.That(published, Is.EqualTo(new[]
+            {
+                ("gems", 2f, 2f),
+                ("gold", 20f, 20f),
+                ("gold", 25f, 25f),
+                ("gold", 28f, 28f)
+            }));
+            Assert.That(storage.Writes, Is.EqualTo(new[]
+            {
+                ("save.gems", (object)2f),
+                ("save.gold", (object)20f),
+                ("save.gold", (object)25f),
+                ("save.gold", (object)28f)
+            }));
         }
 
         [Test]
