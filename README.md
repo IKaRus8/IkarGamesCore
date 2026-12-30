@@ -80,20 +80,22 @@ The separate tool and test assemblies are [FolderStructureGenerator](FolderStruc
 
 ### Shared events and subscriber lifetime
 
-Install [CoreInstaller](CoreInstaller.cs) once in Zenject's `ProjectContext`. It includes [EventBusInstaller](Events/EventBusInstaller.cs), which binds one `IEventBus` instance so project and scene consumers share it. If you compose only selected Core modules, install `EventBusInstaller` once in `ProjectContext` as part of that composition. Drop the separate installation when using `CoreInstaller` and resolve the project binding from scenes. Supply that same bus to services you create yourself, such as `ProjectInitializer`, `EffectSystem`, and `ModifierSystem<TStat>`.
+Install [CoreInstaller](CoreInstaller.cs) once in Zenject's `ProjectContext`. It includes [EventBusInstaller](Events/EventBusInstaller.cs), which binds one `IEventBus` instance so project and scene consumers share it. If you compose only selected Core modules, install `EventBusInstaller` once in `ProjectContext` as part of that composition. Drop the separate installation when using `CoreInstaller` and resolve the project binding from scenes. Zenject supplies required dependencies to the services it resolves. When creating services yourself, pass their required dependencies explicitly, including the shared bus for `ProjectInitializer`, `EffectSystem`, and `ModifierSystem<TStat>`.
 
 The [IEventBus contract](Domain/Events/Interfaces/IEventBus.cs) and [EventBus implementation](Domain/Events/EventBus.cs) live in `Core.Domain`. Plain C# code can use `Subscribe<T>(handler, cancellationToken)` and release the returned `IDisposable` early. Unity code adds the `Core.Events` and `Core.ResourceLoader` assembly references for the [ILifetime subscription overload](Events/EventBusExtensions.cs) and [ILifetime](ResourceLoader/Interfaces/ILifetime.cs). Use the subscriber's lifetime, such as a presenter's lifetime for one screen opening. End that lifetime when the screen closes. The returned subscription also supports early disposal.
 
-Replace v2 currency, initialization, effect, and modifier callbacks with these messages. Read current state explicitly when attaching a view. Remove `Skip(1)` from old reactive observers so the first actual change reaches the view. Keep commands and current-state reads on the owning service.
+Replace v2 currency, initialization, effect, and modifier callbacks with these messages. Read current state explicitly each time a view attaches, including when a screen reopens. Remove `Skip(1)` from old reactive observers so the first actual change reaches the view. Keep commands and current-state reads on the owning service.
 
-| Message | Match against the observed owner |
+Within the scope that shares the bus, use one source per domain key and one project initializer. Use a single `ICurrenciesController` for the project. It returns the same wallet when queried again for a currency ID. Messages carry only the keys below and immutable change data. Subscribers obtain the source through the project's composition and read its current state through its API.
+
+| Message | Filter and read |
 | --- | --- |
-| [CurrencyBalanceChanged](Domain/Currencies/CurrencyBalanceChanged.cs) | `OwnerId` and `CurrencyId` against the wallet's `OwnerId` and `Id`. Read `ICurrency.Balance`. |
-| [InitializationProgressChanged](Initialization/InitializationProgressChanged.cs) | `OwnerId` and `AttemptId` against the initializer's `OwnerId` and current `AttemptId`. Read `IProjectInitializer.Progress`. |
-| [EffectsChanged](Domain/EffectSystem/EffectsChanged.cs) | `OwnerId` and `TargetId` against the effect system and the observed target. Read `IEffectSystem.GetEffects(targetId)`. |
-| [StatModifierChanged<TStat>](Domain/ModifierSystem/StatModifierChanged.cs) | `OwnerId`, `EntityId`, and the affected `Stat` against the modifier system and the observed entity and stat. Read or recalculate through the system's API. |
+| [CurrencyBalanceChanged](Domain/Currencies/CurrencyBalanceChanged.cs) | Match `CurrencyId` to the wallet's `Id`. Read `ICurrency.Balance`. |
+| [InitializationProgressChanged](Initialization/InitializationProgressChanged.cs) | Match `AttemptId` to the initializer's current `AttemptId`. Read `IProjectInitializer.Progress`. |
+| [EffectsChanged](Domain/EffectSystem/EffectsChanged.cs) | Match `TargetId` to the observed target. Read `IEffectSystem.GetEffects(targetId)`. |
+| [StatModifierChanged<TStat>](Domain/ModifierSystem/StatModifierChanged.cs) | Match both `EntityId` and `Stat` to the observed entity and stat. Read or recalculate through the system's API. |
 
-For example, a presenter can attach both views to its own lifetime. Add direct references to `Core.Domain`, `Core.Events`, `Core.ResourceLoader`, `Core.Currencies`, and `Core.Initialization`.
+For example, a presenter can call `ObserveBalance` with the shared controller and a fresh lifetime on each screen opening. `ObserveProgress` uses the initializer and the subscriber's lifetime. Add direct references to `Core.Domain`, `Core.Events`, `Core.ResourceLoader`, `Core.Currencies`, and `Core.Initialization`.
 
 ```csharp
 using System;
@@ -108,11 +110,12 @@ using Core.ResourceLoader.Interfaces;
 public static class CoreObservation
 {
     public static IDisposable ObserveBalance(
-        IEventBus bus, ILifetime lifetime, ICurrency wallet, Action<float> render)
+        IEventBus bus, ILifetime lifetime, ICurrenciesController currencies, string currencyId, Action<float> render)
     {
+        var wallet = currencies.GetCurrency(currencyId);
         var subscription = bus.Subscribe<CurrencyBalanceChanged>(change =>
         {
-            if (change.OwnerId == wallet.OwnerId && change.CurrencyId == wallet.Id)
+            if (change.CurrencyId == wallet.Id)
                 render(wallet.Balance);
         }, lifetime);
 
@@ -125,7 +128,7 @@ public static class CoreObservation
     {
         var subscription = bus.Subscribe<InitializationProgressChanged>(change =>
         {
-            if (change.OwnerId == initializer.OwnerId && change.AttemptId == initializer.AttemptId)
+            if (change.AttemptId == initializer.AttemptId)
                 render(initializer.Progress);
         }, lifetime);
 
