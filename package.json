@@ -14,5 +14,12 @@
     "com.unity.modules.unitywebrequestwww": "1.0.0",
     "com.unity.nuget.newtonsoft-json": "3.2.2",
     "com.unity.ugui": "2.7.0"
-  }
+  },
+  "samples": [
+    {
+      "displayName": "UI Toolkit Purchase",
+      "description": "Confirm a purchase and handle its result with UI Toolkit controls.",
+      "path": "Samples~/ShopPurchase"
+    }
+  ]
 }

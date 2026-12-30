@@ -131,14 +131,14 @@ $modularAssemblyPaths = @(
     'ResourceLoader/Core.ResourceLoader.asmdef',
     'Saves/Core.Saves.Unity.asmdef',
     'ScreenManager/Core.ScreenManager.asmdef',
-    'UI/Core.UI.asmdef',
     'Utilities/Core.Utilities.asmdef'
 )
 $testAssemblyPath = 'Tests/EditMode/Core.Tests.EditMode.asmdef'
 $editorAssemblyPath = 'FolderStructureGenerator/Editor/FolderStructureGenerator.Editor.asmdef'
 $withTestables = $manifest.testables -ccontains $coreName
 $actualPaths = @(Get-ChildItem -LiteralPath $corePackage.resolvedPath -Filter '*.asmdef' -File -Recurse |
-    ForEach-Object { [IO.Path]::GetRelativePath($corePackage.resolvedPath, $_.FullName).Replace('\', '/') })
+    ForEach-Object { [IO.Path]::GetRelativePath($corePackage.resolvedPath, $_.FullName).Replace('\', '/') } |
+    Where-Object { $_ -cnotmatch '(^|/)[^/]+~/' })
 $assemblyPaths = $v2AssemblyPaths
 if (@($actualPaths | Where-Object { $_ -cnotin $v2AssemblyPaths }).Count -gt 0) {
     $assemblyPaths += $modularAssemblyPaths

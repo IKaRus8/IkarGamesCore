@@ -3,9 +3,7 @@
     "rootNamespace": "",
     "references": [
         "Core.Domain",
-        "UniTask",
-        "Unity.TextMeshPro",
-        "UnityEngine.UI"
+        "UniTask"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using Core.Events.Interfaces;
 using Core.ResourceLoader;
 using Core.ResourceLoader.Interfaces;
 using Core.ScreenManager.Interfaces;
@@ -12,104 +13,97 @@ using Object = UnityEngine.Object;
 
 namespace Core.ScreenManager
 {
+    /// <summary>Управляет загрузкой, историей и доступностью экранов в главном потоке Unity.</summary>
     public sealed class ScreenManager : IScreenManager, IPopupBackdropState, IDisposable
     {
         private readonly IResourceLoadService _resources;
-        private readonly ScreenContainerProvider _containers;
+        private readonly IEventBus _events;
         private readonly List<ScreenEntry> _history = new();
         private readonly Dictionary<string, Lifetime> _pending = new();
-        private readonly Queue<Func<UniTask>> _queue = new();
+        private readonly HashSet<string> _closing = new();
+        private readonly LinkedList<IQueuedScreen> _queue = new();
         private readonly ScreenInput _input;
 
+        private ScreensContainer _container;
+        private IInstantiator _instantiator;
         private int _generation;
+        private int _layerRevision;
         private bool _queueScheduled;
-        private bool _closing;
+        private bool _resetting;
         private bool _disposed;
-        private ScreenEntry Top => _history.Count == 0 ? null : _history[^1];
+
         bool IPopupBackdropState.IsActive => _input.IsBehindPopup;
 
-        public ScreenManager(IResourceLoadService resources, ScreenContainerProvider containers)
+        /// <summary>Использует общие сервисы загрузки префабов и доставки событий.</summary>
+        public ScreenManager(IResourceLoadService resources, IEventBus eventBus)
         {
             _resources = resources;
-            _containers = containers;
+            _events = eventBus;
             _input = new ScreenInput(Refresh);
         }
 
+        /// <inheritdoc />
         public async UniTask<T> ShowAsync<T>(
             ScreenDefinition<T> definition,
             CancellationToken token = default,
             IInstantiator instantiator = null) where T : IBaseScreen
         {
             token.ThrowIfCancellationRequested();
-            if (_disposed || _closing || _pending.ContainsKey(definition.Id) ||
-                _history.Exists(entry => entry.Id == definition.Id))
+            if (!CanRequest(definition.Id))
             {
                 return default;
             }
 
+            EnsureContainer();
             var generation = _generation;
-            var container = _containers.CurrentContainer;
-            if (!container)
-            {
-                throw new InvalidOperationException("Screen container has not been registered.");
-            }
-
+            var parent = _container.ActiveScreenContainer;
+            var factory = instantiator ?? _instantiator;
             var lifetime = new Lifetime();
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token, lifetime.CancellationToken);
             _pending.Add(definition.Id, lifetime);
+
             GameObject instance = null;
-            var opened = false;
+            ScreenEntry entry = null;
+            var added = false;
             try
             {
                 var prefab = await _resources.LoadAsync<GameObject>(definition.Address, lifetime)
-                    .AttachExternalCancellation(token);
+                    .AttachExternalCancellation(cancellation.Token);
+                await UniTask.SwitchToMainThread();
                 token.ThrowIfCancellationRequested();
                 if (generation != _generation)
                 {
                     return default;
                 }
 
-                if (prefab.GetComponent<T>() is not Component view || !view)
-                {
-                    throw new InvalidOperationException($"Screen {definition.Id} requires {typeof(T).Name} on its root.");
-                }
-
-                instance = (instantiator ?? _containers.Instantiator)
-                    .InstantiatePrefab(prefab, container.ActiveScreenContainer);
+                ValidatePrefab(prefab, definition);
+                instance = factory.InstantiatePrefab(prefab, parent);
                 token.ThrowIfCancellationRequested();
                 if (generation != _generation)
                 {
                     return default;
                 }
 
-                var screen = instance.GetComponent<T>();
-                var entry = new ScreenEntry(definition.Id, definition.Kind, screen, instance, lifetime);
-
-                if (entry.Kind == ScreenKind.Window)
-                {
-                    while (_history.Count > 0 && _history[^1].Kind == ScreenKind.Popup)
-                    {
-                        RemoveAt(_history.Count - 1, closeView: true);
-                    }
-                }
-
+                var view = instance.GetComponent<T>();
+                entry = new ScreenEntry(definition.Id, definition.Kind, view, instance, lifetime);
+                token.ThrowIfCancellationRequested();
                 if (generation != _generation)
                 {
-                    entry.DestroyPanels();
                     return default;
                 }
 
-                entry.ObserveClose(() => RemoveClosed(entry));
-                _pending.Remove(definition.Id);
+                var popups = entry.Kind == ScreenKind.Window ? DetachPopups() : Array.Empty<ScreenEntry>();
                 _history.Add(entry);
-                opened = true;
-                Refresh();
-                return screen;
+                _pending.Remove(definition.Id);
+                added = true;
+                FinishClosing(popups);
+                return _history.Contains(entry) ? view : default;
             }
             catch (OperationCanceledException)
             {
-                // Токен запроса может быть отменён за пределами главного потока.
                 await UniTask.SwitchToMainThread();
-                if (generation != _generation && !token.IsCancellationRequested)
+                token.ThrowIfCancellationRequested();
+                if (generation != _generation)
                 {
                     return default;
                 }
@@ -118,91 +112,112 @@ namespace Core.ScreenManager
             }
             finally
             {
-                if (_pending.TryGetValue(definition.Id, out var pending) && pending == lifetime)
+                await UniTask.SwitchToMainThread();
+                if (!added)
                 {
-                    _pending.Remove(definition.Id);
-                    if (!opened)
+                    // Резерв ID действует и во время отключения не открывшегося объекта.
+                    if (entry != null)
                     {
-                        lifetime.Dispose();
+                        entry.Close();
                     }
-                }
+                    else
+                    {
+                        DestroyUnopened(instance, lifetime);
+                    }
 
-                if (!opened && instance)
-                {
-                    Object.Destroy(instance);
+                    if (_pending.TryGetValue(definition.Id, out var pending) && ReferenceEquals(pending, lifetime))
+                    {
+                        _pending.Remove(definition.Id);
+                    }
                 }
 
                 ScheduleQueue();
             }
         }
 
-        public void Enqueue<T>(ScreenDefinition<T> definition, Action<T> onShown = null)
+        /// <inheritdoc />
+        public async UniTask<T> EnqueueAsync<T>(ScreenDefinition<T> definition, CancellationToken token = default)
             where T : IBaseScreen
         {
-            if (_disposed || _closing)
+            token.ThrowIfCancellationRequested();
+            if (!CanRequest(definition.Id))
             {
-                return;
+                return default;
             }
 
-            var generation = _generation;
-            _queue.Enqueue(async () =>
-            {
-                var screen = await ShowAsync(definition);
-                if (generation == _generation && screen is not null)
-                {
-                    onShown?.Invoke(screen);
-                }
-            });
+            EnsureContainer();
+            var request = new QueuedScreen<T>(definition, token);
+            var node = _queue.AddLast(request);
             ScheduleQueue();
+            try
+            {
+                return await request.Result.AttachExternalCancellation(token);
+            }
+            catch (OperationCanceledException)
+            {
+                await UniTask.SwitchToMainThread();
+                node.List?.Remove(node);
+                throw;
+            }
         }
 
-        public bool Back()
+        /// <inheritdoc />
+        public bool Close(IBaseScreen view)
         {
-            if (_closing || _history.Count == 0)
+            if (_resetting || view is null)
             {
                 return false;
             }
 
-            RemoveAt(_history.Count - 1, closeView: true);
-            Refresh();
-            ScheduleQueue();
-            return true;
+            return CloseAt(_history.FindIndex(entry => ReferenceEquals(entry.Screen, view)));
         }
 
+        /// <inheritdoc />
+        public bool Back() => CloseAt(_history.Count - 1);
+
+        /// <inheritdoc />
         public void CloseAll()
         {
-            if (_closing)
+            if (_resetting)
             {
                 return;
             }
 
-            _closing = true;
+            _resetting = true;
+            ScreenEntry[] entries;
+            var pending = new List<Lifetime>(_pending.Values);
+            var queue = new List<IQueuedScreen>(_queue);
             try
             {
                 ++_generation;
-                _queue.Clear();
                 _queueScheduled = false;
-                var pending = new List<Lifetime>(_pending.Values);
+                _queue.Clear();
                 _pending.Clear();
-
-                while (_history.Count > 0)
-                {
-                    RemoveAt(_history.Count - 1, closeView: true);
-                }
+                entries = DetachEntries(0, _history.Count);
+                CloseEntries(entries);
 
                 foreach (var lifetime in pending)
                 {
-                    lifetime.Dispose();
+                    EndLifetime(lifetime);
                 }
 
                 Refresh();
             }
             finally
             {
-                _closing = false;
+                _resetting = false;
             }
+
+            foreach (var request in queue)
+            {
+                request.Skip();
+            }
+
+            PublishClosed(entries);
+            ScheduleQueue();
         }
 
+        /// <inheritdoc />
         public IReadOnlyList<ScreenSnapshot> GetSnapshot()
         {
             var firstVisible = FirstVisibleIndex();
@@ -210,113 +225,259 @@ namespace Core.ScreenManager
             for (var i = 0; i < snapshot.Length; i++)
             {
                 var entry = _history[i];
-                snapshot[i] = new ScreenSnapshot(entry.Id, entry.Kind, i >= firstVisible, AcceptsInput(i));
+                snapshot[i] = new ScreenSnapshot(entry.Id, entry.Kind, i >= firstVisible,
+                    !_input.IsBlocked && i == snapshot.Length - 1);
             }
 
             return Array.AsReadOnly(snapshot);
         }
 
+        /// <inheritdoc />
         public IDisposable AcquireInputBlock()
         {
-            if (_disposed)
-            {
-                throw new ObjectDisposedException(nameof(ScreenManager));
-            }
-
-            if (!_containers.CurrentContainer)
-            {
-                throw new InvalidOperationException("Screen container has not been registered.");
-            }
-
+            ThrowIfDisposed();
+            EnsureContainer();
             return _input.Acquire();
         }
 
+        /// <inheritdoc />
         public IDisposable RegisterSceneInputRoot(VisualElement root)
         {
-            if (root == null)
+            ThrowIfDisposed();
+            return _input.RegisterRoot(root ?? throw new ArgumentNullException(nameof(root)));
+        }
+
+        /// <summary>Закрывает историю, освобождает панели и восстанавливает ввод сцены.</summary>
+        public void Dispose()
+        {
+            if (_disposed)
             {
-                throw new ArgumentNullException(nameof(root));
+                return;
             }
 
+            _disposed = true;
+            try
+            {
+                SetContainer(null, null);
+            }
+            finally
+            {
+                _input.Dispose();
+            }
+        }
+
+        internal void RegisterContainer(ScreensContainer container, IInstantiator instantiator)
+        {
+            if (!_disposed && !ReferenceEquals(container, _container))
+            {
+                container.CreateLayers();
+                SetContainer(container, instantiator);
+            }
+        }
+
+        internal void UnregisterContainer(ScreensContainer container)
+        {
+            if (ReferenceEquals(container, _container))
+            {
+                SetContainer(null, null);
+            }
+        }
+
+        private void SetContainer(ScreensContainer container, IInstantiator instantiator)
+        {
+            var previous = _container;
+            _container = container;
+            _instantiator = instantiator;
+            previous?.ReleaseLayers();
+            CloseAll();
+        }
+
+        private bool CanRequest(string id)
+        {
+            if (_disposed || _resetting || _pending.ContainsKey(id) || _closing.Contains(id) ||
+                _history.Exists(entry => entry.Id == id))
+            {
+                return false;
+            }
+
+            foreach (var request in _queue)
+            {
+                if (request.Id == id && !request.IsCanceled)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private void EnsureContainer()
+        {
+            if (!_container)
+            {
+                throw new InvalidOperationException("Screen container has not been registered.");
+            }
+        }
+
+        private void ThrowIfDisposed()
+        {
             if (_disposed)
             {
                 throw new ObjectDisposedException(nameof(ScreenManager));
             }
-
-            return _input.RegisterRoot(root);
         }
 
-        public void Dispose()
+        private static void ValidatePrefab<T>(GameObject prefab, ScreenDefinition<T> definition) where T : IBaseScreen
         {
-            _disposed = true;
-            _input.Dispose();
-            CloseAll();
-        }
-
-        private void RemoveClosed(ScreenEntry entry)
-        {
-            var index = _history.IndexOf(entry);
-            if (index < 0)
+            if (!prefab || prefab.GetComponent<T>() is not Component view || !view)
             {
-                return;
+                throw new InvalidOperationException($"Screen {definition.Id} requires {typeof(T).Name} on its root.");
             }
 
-            RemoveAt(index, closeView: false);
-            Refresh();
-            ScheduleQueue();
-        }
-
-        private void RemoveAt(int index, bool closeView)
-        {
-            var entry = _history[index];
-            _history.RemoveAt(index);
-            entry.Close(closeView);
-        }
-
-        private int FirstVisibleIndex()
-        {
-            for (var i = _history.Count - 1; i >= 0; i--)
+            if (!prefab.GetComponentInChildren<UIDocument>(includeInactive: true))
             {
-                if (_history[i].Kind == ScreenKind.Window)
+                throw new InvalidOperationException($"Screen {definition.Id} requires a UIDocument.");
+            }
+        }
+
+        private static void DestroyUnopened(GameObject instance, Lifetime lifetime)
+        {
+            try
+            {
+                if (instance)
                 {
-                    return i;
+                    try
+                    {
+                        instance.SetActive(false);
+                    }
+                    finally
+                    {
+                        Object.Destroy(instance);
+                    }
                 }
             }
-
-            return 0;
+            finally
+            {
+                EndLifetime(lifetime);
+            }
         }
+
+        private static void EndLifetime(Lifetime lifetime)
+        {
+            try
+            {
+                lifetime.Dispose();
+            }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception);
+            }
+        }
+
+        private bool CloseAt(int index)
+        {
+            if (_resetting || index < 0)
+            {
+                return false;
+            }
+
+            FinishClosing(DetachEntries(index, 1));
+            ScheduleQueue();
+            return true;
+        }
+
+        private ScreenEntry[] DetachPopups()
+        {
+            var first = _history.FindLastIndex(entry => entry.Kind == ScreenKind.Window) + 1;
+            return DetachEntries(first, _history.Count - first);
+        }
+
+        private ScreenEntry[] DetachEntries(int index, int count)
+        {
+            if (count == 0)
+            {
+                return Array.Empty<ScreenEntry>();
+            }
+
+            var entries = new ScreenEntry[count];
+            for (var i = 0; i < count; i++)
+            {
+                var entry = _history[index + count - 1 - i];
+                entries[i] = entry;
+                _closing.Add(entry.Id);
+            }
+
+            _history.RemoveRange(index, count);
+            return entries;
+        }
+
+        private static void CloseEntries(ScreenEntry[] entries)
+        {
+            foreach (var entry in entries)
+            {
+                entry.Close();
+            }
+        }
+
+        private void FinishClosing(ScreenEntry[] entries)
+        {
+            CloseEntries(entries);
+            Refresh();
+            PublishClosed(entries);
+        }
+
+        private void PublishClosed(ScreenEntry[] entries)
+        {
+            foreach (var entry in entries)
+            {
+                // После снятия резерва подписчики могут открыть это окно из его уведомления.
+                _closing.Remove(entry.Id);
+                _events.Publish(new ScreenClosed(entry.Id, entry.Kind));
+            }
+        }
+
+        private int FirstVisibleIndex() => Math.Max(0, _history.FindLastIndex(entry => entry.Kind == ScreenKind.Window));
 
         private void Refresh()
         {
+            // Потеря фокуса или захвата может вызвать вложенное обновление из представления.
+            var revision = ++_layerRevision;
             var firstVisible = FirstVisibleIndex();
             var firstPopup = _history.FindIndex(firstVisible, entry => entry.Kind == ScreenKind.Popup);
-            _input.SetPopupBlur(firstPopup >= 0);
-            var container = _containers.CurrentContainer;
-            if (!container)
+            var top = _history.Count - 1;
+            var blocked = _input.IsBlocked;
+            if (_container)
             {
-                return;
-            }
+                var baseOrder = _container.BaseSortingOrder;
+                _container.SetLayers(top >= 0,
+                    firstPopup < 0 ? null : baseOrder + 2 * firstPopup + 1, blocked);
+                for (var i = 0; i < top && revision == _layerRevision; i++)
+                {
+                    var visible = i >= firstVisible;
+                    _history[i].ApplyLayerState(visible, acceptsInput: false, baseOrder + 2 * i + 2,
+                        behindPopup: visible && i < firstPopup);
+                }
 
-            container.SetInputBlocked(_input.IsBlocked);
-            for (var i = 0; i < _history.Count; i++)
+                if (revision == _layerRevision)
+                {
+                    _input.SetSceneState(top >= 0, firstPopup >= 0);
+                }
+
+                if (top >= 0 && revision == _layerRevision)
+                {
+                    _history[top].ApplyLayerState(visible: true, acceptsInput: !blocked, baseOrder + 2 * top + 2,
+                        behindPopup: false);
+                }
+            }
+            else
             {
-                var visible = i >= firstVisible;
-                _history[i].ApplyLayerState(visible, AcceptsInput(i), container.BaseSortingOrder + 2 * i + 2,
-                    behindPopup: visible && i < firstPopup);
+                _input.SetSceneState(occupied: false, behindPopup: false);
             }
-
-            container.SetBlocker(_history.Count > 0,
-                firstPopup < 0 ? null : container.BaseSortingOrder + 2 * firstPopup + 1);
-
-            _input.ClearSelectionOutside(_history.Count > 0 ? _history[^1].Instance.transform : null);
         }
-
-        private bool AcceptsInput(int index) => !_input.IsBlocked && index == _history.Count - 1;
 
         private void ScheduleQueue()
         {
-            if (_disposed || _closing || _queueScheduled || _history.Count > 0 ||
-                _pending.Count > 0 || _queue.Count == 0)
+            if (!CanRunQueue() || _queueScheduled)
             {
                 return;
             }
@@ -324,6 +485,9 @@ namespace Core.ScreenManager
             _queueScheduled = true;
             RunQueue(_generation).Forget();
         }
+
+        private bool CanRunQueue() => !_disposed && !_resetting && _container && _history.Count == 0 &&
+                                      _pending.Count == 0 && _closing.Count == 0 && _queue.Count > 0;
 
         private async UniTask RunQueue(int generation)
         {
@@ -334,18 +498,71 @@ namespace Core.ScreenManager
             }
 
             _queueScheduled = false;
-            if (_history.Count > 0 || _pending.Count > 0 || _queue.Count == 0)
-            {
-                return;
-            }
-
             try
             {
-                await _queue.Dequeue()();
+                if (CanRunQueue())
+                {
+                    var request = _queue.First.Value;
+                    _queue.RemoveFirst();
+                    await request.ShowAsync(this);
+                }
             }
             finally
             {
                 ScheduleQueue();
+            }
+        }
+
+        private interface IQueuedScreen
+        {
+            string Id { get; }
+            bool IsCanceled { get; }
+            UniTask ShowAsync(ScreenManager manager);
+            void Skip();
+        }
+
+        private sealed class QueuedScreen<T> : IQueuedScreen where T : IBaseScreen
+        {
+            private readonly ScreenDefinition<T> _definition;
+            private readonly CancellationToken _token;
+            private readonly UniTaskCompletionSource<T> _completion = new();
+
+            public QueuedScreen(ScreenDefinition<T> definition, CancellationToken token)
+            {
+                _definition = definition;
+                _token = token;
+            }
+
+            public string Id => _definition.Id;
+            public bool IsCanceled => _token.IsCancellationRequested;
+            public UniTask<T> Result => _completion.Task;
+
+            public async UniTask ShowAsync(ScreenManager manager)
+            {
+                try
+                {
+                    _completion.TrySetResult(await manager.ShowAsync(_definition, _token));
+                }
+                catch (OperationCanceledException exception)
+                {
+                    _completion.TrySetCanceled(exception.CancellationToken);
+                }
+                catch (Exception exception)
+                {
+                    _completion.TrySetException(exception);
+                }
+            }
+
+            public void Skip()
+            {
+                if (IsCanceled)
+                {
+                    _completion.TrySetCanceled(_token);
+                }
+                else
+                {
+                    _completion.TrySetResult(default);
+                }
             }
         }
     }

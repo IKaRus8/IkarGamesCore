@@ -1,13 +1,7 @@
 using System;
-using System.Globalization;
 using System.Runtime.CompilerServices;
-using DG.Tweening;
-using DG.Tweening.Core;
-using DG.Tweening.Plugins.Options;
 using JetBrains.Annotations;
-using TMPro;
 using UnityEngine;
-using UnityEngine.UI;
 
 namespace Core.Utilities.Extensions
 {
@@ -65,42 +59,6 @@ namespace Core.Utilities.Extensions
         private static Exception CreateNullException(string memberName)
         {
             return new InvalidOperationException($"Expected nullable (in {memberName} method) to have value");
-        }
-
-        public static Image SetAlpha(
-            this Image img,
-            float a)
-        {
-            var color = img.color;
-
-            img.color = new Color(color.r, color.g, color.b, a);
-
-            return img;
-        }
-
-        /// <summary>
-        /// Tweens a Text's text from one integer to another, with options for thousands separators
-        /// </summary>
-        /// <param name="fromValue">The value to start from</param>
-        /// <param name="endValue">The end value to reach</param>
-        /// <param name="duration">The duration of the tween</param>
-        /// <param name="addThousandsSeparator">If TRUE (default) also adds thousands separators</param>
-        /// <param name="culture">The <see cref="CultureInfo"/> to use (InvariantCulture if NULL)</param>
-        public static TweenerCore<int, int, NoOptions> DOCounter(this TMP_Text target, int fromValue, int endValue, float duration, bool addThousandsSeparator = true, CultureInfo culture = null)
-        {
-            var v = fromValue;
-            var min = Math.Min(fromValue, endValue);
-            var max = Math.Max(fromValue, endValue);
-            var cInfo = !addThousandsSeparator ? null : culture ?? CultureInfo.InvariantCulture;
-            var t = DOTween.To(() => v, x =>
-            {
-                v = Math.Clamp(x, min, max);
-                target.text = addThousandsSeparator
-                    ? v.ToString("N0", cInfo)
-                    : v.ToString();
-            }, endValue, duration);
-            t.SetTarget(target);
-            return t;
         }
 
         public static Vector2Int Rotate90Deg(this Vector2Int v) =>  new(v.y, -v.x);

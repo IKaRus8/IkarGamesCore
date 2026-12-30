@@ -1,0 +1,27 @@
+{
+    "name": "IkarGames.Samples.ShopPurchase.Tests",
+    "rootNamespace": "IkarGames.Samples.ShopPurchase.Tests",
+    "references": [
+        "Core.Currencies",
+        "Core.Domain",
+        "Core.Inventory",
+        "Core.Purchase",
+        "Core.Resources",
+        "Core.Rewards",
+        "Core.Saves.Api",
+        "Core.Saves.Json",
+        "IkarGames.Samples.ShopPurchase",
+        "UniTask"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ],
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "Newtonsoft.Json.dll"
+    ],
+    "autoReferenced": false
+}

@@ -18,7 +18,6 @@ using Core.Rewards.Interfaces;
 using Core.Saves;
 using Core.Saves.Interfaces;
 using Core.ScreenManager.Interfaces;
-using Core.UI;
 using Core.Utilities.Tools;
 using Core.Utilities.Tools.Logger;
 using NUnit.Framework;
@@ -46,14 +45,13 @@ namespace Core.Tests.EditMode
         private static readonly (Type Api, string Name)[] UnityModules =
         {
             (typeof(CoreInstaller), "Core"),
-            (typeof(CurrencyTMPIconHelper), "Core.Currencies.Unity"),
+            (typeof(CurrenciesInstaller), "Core.Currencies.Unity"),
             (typeof(EventBusExtensions), "Core.Events"),
             (typeof(IProjectInitializer), "Core.Initialization"),
             (typeof(IPoolController<>), "Core.Pools"),
             (typeof(IResourceLoadService), "Core.ResourceLoader"),
             (typeof(SaveService), "Core.Saves.Unity"),
             (typeof(IScreenManager), "Core.ScreenManager"),
-            (typeof(BuyButton), "Core.UI"),
             (typeof(AsyncLazyLoader<>), "Core.Utilities")
         };
 

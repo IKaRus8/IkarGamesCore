@@ -2,10 +2,10 @@
     "name": "Core.ScreenManager",
     "rootNamespace": "",
     "references": [
+        "Core.Domain",
         "Core.ResourceLoader",
         "UniTask",
         "Unity.Addressables",
-        "UnityEngine.UI",
         "Zenject"
     ],
     "includePlatforms": [],
