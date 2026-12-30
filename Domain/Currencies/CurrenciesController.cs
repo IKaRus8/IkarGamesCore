@@ -1,0 +1,50 @@
+using System;
+using System.Collections.Generic;
+using Core.Currencies.Interfaces;
+using Core.Saves.Interfaces;
+
+namespace Core.Currencies
+{
+    public class CurrenciesController : ICurrenciesController, IDisposable
+    {
+        private readonly ISaveService _saveService;
+        private readonly Dictionary<string, ICurrency> _currencies = new();
+        private readonly List<IDisposable> _subscriptions = new();
+        private bool _disposed;
+
+        public CurrenciesController(ISaveService saveService)
+        {
+            _saveService = saveService;
+        }
+
+        public void AddCurrency(string id, float amount) => GetOrCreate(id).Add(amount);
+
+        public void RemoveCurrency(string id, float amount) => GetOrCreate(id).Remove(amount);
+
+        public bool IsEnough(string id, float amount) => GetOrCreate(id).IsEnough(amount);
+
+        public ICurrency GetCurrency(string id) => GetOrCreate(id);
+
+        private ICurrency GetOrCreate(string id)
+        {
+            if (_currencies.TryGetValue(id, out var currency))
+                return currency;
+
+            var key = $"save.{id}";
+            var created = new Currency(id, _saveService.Get(key, 0f));
+            _currencies[id] = created;
+            if (!_disposed)
+                _subscriptions.Add(created.SubscribeToChanges(value => _saveService.Set(key, value)));
+
+            return created;
+        }
+
+        public void Dispose()
+        {
+            _disposed = true;
+            foreach (var subscription in _subscriptions)
+                subscription.Dispose();
+            _subscriptions.Clear();
+        }
+    }
+}

@@ -1,0 +1,24 @@
+{
+    "name": "Core",
+    "rootNamespace": "",
+    "references": [
+        "Core.Domain",
+        "UnityEngine.UI",
+        "Unity.TextMeshPro",
+        "UniRx",
+        "UniTask",
+        "Unity.ResourceManager",
+        "Unity.Addressables",
+        "UniTask.Addressables",
+        "Zenject"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

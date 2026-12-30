@@ -1,0 +1,23 @@
+{
+    "name": "Core.Tests.EditMode",
+    "rootNamespace": "Core.Tests.EditMode",
+    "references": [
+        "Core.Domain",
+        "Core",
+        "FolderStructureGenerator",
+        "UniRx",
+        "UniTask",
+        "Unity.Addressables",
+        "UnityEngine.UI",
+        "Unity.TextMeshPro",
+        "Unity.ResourceManager",
+        "Zenject",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "includePlatforms": ["Editor"],
+    "overrideReferences": true,
+    "precompiledReferences": ["Newtonsoft.Json.dll", "nunit.framework.dll"],
+    "autoReferenced": false,
+    "defineConstraints": ["UNITY_INCLUDE_TESTS"]
+}

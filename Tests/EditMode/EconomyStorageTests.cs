@@ -1,0 +1,137 @@
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using Core.Currencies;
+using Core.Inventory;
+using Core.Saves;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.TestTools;
+using InventoryStore = Core.Inventory.Inventory;
+
+namespace Core.Tests.EditMode
+{
+    public sealed class EconomyStorageTests
+    {
+        [Test]
+        public void CurrencyModelsReuseTheSavedBalanceAndWriteOnlyWhileSubscribed()
+        {
+            var saves = new MemorySaveService();
+            saves.Seed("save.gold", 5f);
+            saves.Seed("save.gems", 11f);
+            var currencies = new CurrenciesController(saves);
+            var gold = currencies.GetCurrency("gold");
+            try
+            {
+                Assert.That(currencies.GetCurrency("gold"), Is.SameAs(gold));
+                Assert.That(gold.ValueRx.Value, Is.EqualTo(5f));
+                Assert.That(saves.Writes, Is.Empty);
+
+                currencies.AddCurrency("gold", 2f);
+
+                Assert.That(gold.ValueRx.Value, Is.EqualTo(7f));
+                Assert.That(currencies.IsEnough("gold", 7f), Is.True);
+                Assert.That(saves.Writes.Single(), Is.EqualTo(("save.gold", (object)7f)));
+
+                currencies.RemoveCurrency("gold", 9f);
+
+                Assert.That(gold.ValueRx.Value, Is.Zero);
+                Assert.That(saves.Writes[1], Is.EqualTo(("save.gold", (object)0f)));
+                Assert.That(currencies.GetCurrency("gems").ValueRx.Value, Is.EqualTo(11f));
+                Assert.That(saves.Writes.Count, Is.EqualTo(2));
+            }
+            finally
+            {
+                currencies.Dispose();
+            }
+
+            gold.Add(1f);
+
+            Assert.That(gold.ValueRx.Value, Is.EqualTo(1f));
+            Assert.That(saves.Writes.Count, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void InventoryOnlyConsumesTheRequestedPositiveQuantity()
+        {
+            var saves = new MemorySaveService();
+            var inventory = new InventoryStore(saves);
+            inventory.Set(new TestBook("book"));
+            inventory.Set(new TestBooster("boost", 3));
+            saves.Flush();
+            var reopened = new InventoryStore(saves);
+            saves.Writes.Clear();
+
+            Assert.That(reopened.TryConsume("book"), Is.False);
+            Assert.That(reopened.TryConsume("boost", 0), Is.False);
+            Assert.That(reopened.TryConsume("boost", -1), Is.False);
+            Assert.That(reopened.TryConsume("boost", 4), Is.False);
+            Assert.That(saves.Writes, Is.Empty);
+
+            Assert.That(reopened.TryConsume("boost", 2), Is.True);
+            Assert.That(reopened.TryGet<TestBooster>("boost", out var booster), Is.True);
+            Assert.That(booster.Amount, Is.EqualTo(1));
+            Assert.That(reopened.TryConsume("boost"), Is.True);
+            Assert.That(reopened.Items.Keys, Is.EqualTo(new[] { "book" }));
+            Assert.That(reopened.TryConsume("boost"), Is.False);
+            Assert.That(reopened.TryConsume("unknown"), Is.False);
+            Assert.That(reopened.TryConsume(string.Empty), Is.False);
+            Assert.That(reopened.TryConsume(null), Is.False);
+            Assert.That(saves.Writes.Count, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void InventoryCannotReplaceAnOwnedItemWithAnotherResourceType()
+        {
+            var inventory = new InventoryStore(new MemorySaveService());
+            var book = new TestBook("shared");
+            inventory.Set(book);
+            LogAssert.Expect(LogType.Error, new Regex("Cannot replace 'shared' with a different item type"));
+            inventory.Set(new TestBooster("shared", 1));
+            Assert.That(inventory.TryGet<InventoryItem>("shared", out var owned), Is.True);
+            Assert.That(owned, Is.SameAs(book));
+        }
+
+        [TestCase(null)]
+        [TestCase("")]
+        [TestCase("unknown")]
+        public void InventoryTryGetReturnsFalseAndNullForMissingOrEmptyId(string id)
+        {
+            var inventory = new InventoryStore(new MemorySaveService());
+            inventory.Set(new TestBook("book"));
+
+            Assert.That(inventory.TryGet<InventoryItem>(id, out var item), Is.False);
+            Assert.That(item, Is.Null);
+        }
+
+        [TestCase(null)]
+        [TestCase("")]
+        public void SaveServiceRejectsEmptyKeysBeforeReadingOrStaging(string key)
+        {
+            using var saves = new SaveService(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()));
+            LogAssert.Expect(LogType.Error, InvalidKeyLog("Get"));
+            Assert.That(saves.Get(key, 13), Is.EqualTo(13));
+            LogAssert.Expect(LogType.Error, InvalidKeyLog("Exists"));
+            Assert.That(saves.Exists(key), Is.False);
+            LogAssert.Expect(LogType.Error, InvalidKeyLog("Set"));
+            saves.Set(key, 25);
+            LogAssert.Expect(LogType.Error, InvalidKeyLog("Delete"));
+            saves.Delete(key);
+        }
+
+        private static Regex InvalidKeyLog(string operation) =>
+            new($@"SaveService\.{operation} ignored: key is null or empty");
+
+        private sealed class TestBook : InventoryItem
+        {
+            public override int Type => 101;
+            public TestBook(string id) : base(id) { }
+        }
+
+        private sealed class TestBooster : ConsumableInventoryItem
+        {
+            public override int Type => 102;
+            public TestBooster(string id, int amount) : base(id, amount) { }
+        }
+    }
+}
