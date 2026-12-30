@@ -1,14 +1,17 @@
+using Core.Saves.Interfaces;
+
 namespace Core.Currencies.Interfaces
 {
     /// <summary>
-    /// Дает доступ к балансам валют по id.
+    /// Даёт доступ к балансам валют по ID. Ключ <c>save.inventory</c> зарезервирован для инвентаря,
+    /// поэтому ID <c>inventory</c> вызывает <see cref="System.ArgumentException"/>.
     /// </summary>
-    public interface ICurrenciesController
+    public interface ICurrenciesController : ISaveParticipant
     {
         /// <summary>
-        /// Увеличивает баланс валюты.
+        /// Пополняет баланс валюты по ID и возвращает результат <see cref="ICurrency.TryAdd"/>.
         /// </summary>
-        void AddCurrency(string id, float amount);
+        bool TryAddCurrency(string id, float amount);
 
         /// <summary>
         /// Уменьшает баланс валюты, не опуская его ниже нуля.
@@ -21,8 +24,15 @@ namespace Core.Currencies.Interfaces
         bool IsEnough(string id, float amount);
 
         /// <summary>
-        /// Возвращает модель валюты для чтения и подписки на баланс.
+        /// Возвращает модель валюты для чтения и изменения баланса и подписки на его изменения.
         /// </summary>
         ICurrency GetCurrency(string id);
+
+        /// <summary>
+        /// Готовит списание с кошелька в активной операции его сохранения. Возвращает false
+        /// при недостатке средств, некорректном количестве или повторном списании с этого кошелька.
+        /// Баланс меняется с уведомлением подписчиков после принятия операции.
+        /// </summary>
+        bool TrySpend(string id, float amount, ISaveTransaction transaction);
     }
 }

@@ -9,7 +9,7 @@ namespace Core.Inventory
 {
     public class Inventory : IInventory
     {
-        private const string InventoryKey = "save.inventory";
+        private const string SaveKey = "save.inventory";
         private readonly ISaveService _saveService;
 
         public IReadOnlyDictionary<string, InventoryItem> Items => LoadItems();
@@ -48,25 +48,43 @@ namespace Core.Inventory
                 return;
             }
 
-            items[item.Id] = item;
-            SaveItems(items);
+            var updated = new Dictionary<string, InventoryItem>(items, items.Comparer) { [item.Id] = item };
+            SaveItems(updated);
         }
 
         public bool TryConsume(string id, int amount = 1)
         {
+            if (!TryGetConsumable(id, amount, out var items, out var stack))
+                return false;
+
+            var updated = new Dictionary<string, InventoryItem>(items, items.Comparer);
+            var remaining = stack.Amount - amount;
+            if (remaining == 0)
+                updated.Remove(id);
+            else
+                updated[id] = stack.WithAmount(remaining);
+
+            SaveItems(updated);
+            return true;
+        }
+
+        /// <inheritdoc />
+        public bool CanConsume(string id, int amount) => TryGetConsumable(id, amount, out _, out _);
+
+        /// <inheritdoc />
+        public bool Uses(ISaveService saves) => ReferenceEquals(_saveService, saves);
+
+        private bool TryGetConsumable(string id, int amount, out Dictionary<string, InventoryItem> items,
+            out ConsumableInventoryItem stack)
+        {
+            items = null;
+            stack = null;
             if (string.IsNullOrEmpty(id) || amount <= 0)
                 return false;
 
-            var items = LoadItems();
-            if (!items.TryGetValue(id, out var item) || item is not ConsumableInventoryItem stack || stack.Amount < amount)
-                return false;
-
-            stack.Amount -= amount;
-            if (stack.Amount == 0)
-                items.Remove(id);
-
-            SaveItems(items);
-            return true;
+            items = LoadItems();
+            stack = items.TryGetValue(id, out var item) ? item as ConsumableInventoryItem : null;
+            return stack != null && stack.Amount >= amount;
         }
 
         public IReadOnlyCollection<TItem> GetAll<TItem>() where TItem : InventoryItem
@@ -97,12 +115,12 @@ namespace Core.Inventory
 
         private Dictionary<string, InventoryItem> LoadItems()
         {
-            return _saveService.Get(InventoryKey, new Dictionary<string, InventoryItem>());
+            return _saveService.Get(SaveKey, new Dictionary<string, InventoryItem>());
         }
 
         private void SaveItems(Dictionary<string, InventoryItem> items)
         {
-            _saveService.Set(InventoryKey, items);
+            _saveService.Set(SaveKey, items);
         }
     }
 }

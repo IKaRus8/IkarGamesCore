@@ -1,29 +1,21 @@
 ---
 id: IGC-3
 title: Защитить инвентарь от пересечения с ключом валюты
-status: Backlog
+status: Done
 assignee: []
 created_date: '2026-12-30T14:07:00Z'
+updated_date: '2026-12-30T18:43:00Z'
 labels: []
 dependencies: []
 references:
-  - Domain/Currencies/CurrenciesController.cs
-  - Domain/Inventory/Inventory.cs
-documentation:
-  - Documentation~/PLAN.md
+  - https://github.com/IKaRus8/IkarGamesCore/pull/1
 priority: high
 type: Bug
 ordinal: 3000
 ---
 
-## Description
+## Final Summary
 
-<!-- SECTION:DESCRIPTION:BEGIN -->
-C03 · P0. Ключ валюты save.{id} совпадает с save.inventory при ID inventory. Отклонять зарезервированный ID до чтения и кэширования, документировать занятые ключи. Существующие профили не переписывать автоматически.
-<!-- SECTION:DESCRIPTION:END -->
-
-## Acceptance Criteria
-<!-- AC:BEGIN -->
-- [ ] #1 Проверены оба порядка создания валюты и инвентаря. Конфликт даёт понятную ошибку с ID до изменения хранилища.
-- [ ] #2 После Flush и перезапуска save.inventory остаётся словарём. Предметы, очередь и прежние балансы сохранены.
-<!-- AC:END -->
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Валюта с ID inventory отклоняется до чтения кошелька. Предметы и очередь наград сохраняются. [PR #1](https://github.com/IKaRus8/IkarGamesCore/pull/1)
+<!-- SECTION:FINAL_SUMMARY:END -->

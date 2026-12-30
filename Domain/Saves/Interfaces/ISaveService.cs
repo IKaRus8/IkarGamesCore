@@ -7,10 +7,15 @@ namespace Core.Saves.Interfaces
     /// </summary>
     public interface ISaveService
     {
+        /// <summary>Идёт изолированная подготовка или доставка её подтверждённых изменений.</summary>
+        bool IsPreparingChanges { get; }
+
         /// <summary>
-        /// Возвращает сохраненное значение или значение по умолчанию.
+        /// Возвращает значение или значение по умолчанию. При includePreparedChanges = false читает
+        /// последнее принятое значение, включая ожидающее Flush. По умолчанию учитывает записи
+        /// текущей изолированной подготовки.
         /// </summary>
-        T Get<T>(string key, T defaultValue = default);
+        T Get<T>(string key, T defaultValue = default, bool includePreparedChanges = true);
 
         /// <summary>
         /// Ставит значение в очередь на сохранение.
@@ -38,6 +43,15 @@ namespace Core.Saves.Interfaces
         /// Запрос записи внутри операции откладывается до завершения пакета.
         /// </summary>
         void StageBatch(Action operation);
+
+        /// <summary>
+        /// Изолирует синхронные операции Set, открывая их для следующего Flush только при true.
+        /// Токен действует только внутри prepare. При false или исключении подготовленные записи отбрасываются.
+        /// После принятия сначала обновляется состояние всех участников и затем доставляются уведомления.
+        /// Изменяемые объекты, полученные через Get, нужно копировать перед правкой.
+        /// До завершения операции Flush откладывается, а Delete, DeleteAll и повторный TryStage запрещены.
+        /// </summary>
+        bool TryStage(Func<ISaveTransaction, bool> prepare);
 
         /// <summary>
         /// Записывает ожидающие изменения одной заменой файла.

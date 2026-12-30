@@ -1,0 +1,23 @@
+{
+    "name": "Core.ScreenManager",
+    "rootNamespace": "",
+    "references": [
+        "Core.ResourceLoader",
+        "UniRx",
+        "UniTask",
+        "Unity.Addressables",
+        "UnityEngine.UI",
+        "Zenject"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "Zenject-usage.dll"
+    ],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

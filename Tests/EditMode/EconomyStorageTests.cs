@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -27,7 +28,7 @@ namespace Core.Tests.EditMode
                 Assert.That(gold.ValueRx.Value, Is.EqualTo(5f));
                 Assert.That(saves.Writes, Is.Empty);
 
-                currencies.AddCurrency("gold", 2f);
+                Assert.That(currencies.TryAddCurrency("gold", 2f), Is.True);
 
                 Assert.That(gold.ValueRx.Value, Is.EqualTo(7f));
                 Assert.That(currencies.IsEnough("gold", 7f), Is.True);
@@ -45,10 +46,37 @@ namespace Core.Tests.EditMode
                 currencies.Dispose();
             }
 
-            gold.Add(1f);
+            Assert.That(gold.TryAdd(1f), Is.True);
 
             Assert.That(gold.ValueRx.Value, Is.EqualTo(1f));
             Assert.That(saves.Writes.Count, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void AllControllerEntryPointsRejectReservedCurrencyBeforeReadingOrWriting()
+        {
+            var saves = new MemorySaveService
+            {
+                OnRead = key => Assert.Fail($"Unexpected save read: '{key}'.")
+            };
+            using var currencies = new CurrenciesController(saves);
+            const string id = "inventory";
+            TestDelegate[] operations =
+            {
+                () => currencies.GetCurrency(id),
+                () => currencies.TryAddCurrency(id, 1f),
+                () => currencies.RemoveCurrency(id, 1f),
+                () => currencies.IsEnough(id, 1f)
+            };
+
+            foreach (var operation in operations)
+            {
+                var error = Assert.Throws<ArgumentException>(operation);
+                Assert.That(error.ParamName, Is.EqualTo("id"));
+                Assert.That(error.Message, Does.Contain($"'{id}'"));
+            }
+
+            Assert.That(saves.Writes, Is.Empty);
         }
 
         [Test]

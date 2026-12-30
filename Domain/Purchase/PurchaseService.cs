@@ -31,22 +31,65 @@ namespace Core.Purchase
             _saves = saves;
         }
 
-        public PurchaseResult Check(IProduct product) => Check(product, out _, out _);
+        public PurchaseResult Check(IProduct product) => Run(product, buy: false);
 
-        private PurchaseResult Check(IProduct product, out ResourcePrice price, out IReadOnlyList<IResourceModel> rewards)
+        public PurchaseResult Buy(IProduct product) => Run(product, buy: true);
+
+        private PurchaseResult Run(IProduct product, bool buy)
         {
-            price = null;
-            rewards = null;
+            if (_purchaseInProgress)
+                return PurchaseResult.Failure(PurchaseResultReason.PurchaseInProgress, product?.Id);
+
+            if (!_pending.Uses(_saves))
+                throw new ArgumentException("Purchase and pending rewards must use the same save service.");
+
+            _purchaseInProgress = true;
+            try
+            {
+                var result = default(PurchaseResult);
+                var accepted = _saves.TryStage(transaction =>
+                {
+                    result = Prepare(product, buy ? transaction : null);
+                    return buy && result.IsSuccess;
+                });
+                if (!accepted && buy && result.IsSuccess)
+                    return PurchaseResult.Failure(PurchaseResultReason.NotEnoughResources, result.ProductId);
+                if (!accepted)
+                    return result;
+
+                try { _saves.Flush(); }
+                catch (Exception error) { ReportAcceptedError(result.ProductId, "is pending save", error); }
+                return result;
+            }
+            finally
+            {
+                _purchaseInProgress = false;
+            }
+        }
+
+        private void ReportAcceptedError(string productId, string status, Exception error)
+        {
+            try { CustomLogger.LogError($"Payment '{productId}' {status}. {error}", this); }
+            catch (Exception)
+            {
+                // Ошибка диагностики не должна прервать доставку или скрыть уже принятую оплату.
+            }
+        }
+
+        private PurchaseResult Prepare(IProduct product, ISaveTransaction transaction)
+        {
             if (product == null)
                 return PurchaseResult.Failure(PurchaseResultReason.ProductIsNull);
             var id = product.Id;
             if (string.IsNullOrWhiteSpace(id))
                 return PurchaseResult.Failure(PurchaseResultReason.ProductIdIsEmpty, id);
-            if (product.Rewards == null)
+
+            var rewards = product.Rewards;
+            if (rewards == null)
                 return PurchaseResult.Failure(PurchaseResultReason.RewardsAreNull, id);
 
-            var selected = new List<IResourceModel>(product.Rewards.Length);
-            foreach (var reward in product.Rewards)
+            var selected = new List<IResourceModel>(rewards.Length);
+            foreach (var reward in rewards)
             {
                 if (reward == null)
                     return PurchaseResult.Failure(PurchaseResultReason.UnsupportedReward, id);
@@ -60,63 +103,44 @@ namespace Core.Purchase
 
                 selected.Add(snapshot);
             }
-            if (product.Rewards.Length > 0 && selected.Count == 0)
-                return PurchaseResult.Failure(PurchaseResultReason.UnsupportedReward, id, product.Rewards[0].Id);
+            if (rewards.Length > 0 && selected.Count == 0)
+                return PurchaseResult.Failure(PurchaseResultReason.UnsupportedReward, id, rewards[0].Id);
 
-            rewards = selected;
-            return CheckPrice(product.Price, id, out price);
-        }
-
-        public PurchaseResult Buy(IProduct product)
-        {
-            if (_purchaseInProgress)
-                return PurchaseResult.Failure(PurchaseResultReason.PurchaseInProgress, product?.Id);
-
-            _purchaseInProgress = true;
-            try
-            {
-                var check = Check(product, out var price, out var rewards);
-                if (!check.IsSuccess) return check;
-
-                var id = product.Id;
-                var transaction = Guid.NewGuid().ToString("N");
-                var result = PurchaseResult.Success(id, transaction);
-                _saves.StageBatch(() =>
-                {
-                    foreach (var cost in price.Cost)
-                    {
-                        if (_costHandlers[cost.Type].TryPay(cost)) continue;
-                        result = PurchaseResult.Failure(PurchaseResultReason.NotEnoughResources, id, cost.Id);
-                        return;
-                    }
-                    foreach (var reward in rewards)
-                        _pending.Add(reward, transaction);
-                });
-                if (result.IsSuccess)
-                {
-                    try { _saves.Flush(); }
-                    catch (Exception error) { CustomLogger.LogError($"Payment '{id}' is pending save. {error}", this); }
-                }
-                return result;
-            }
-            finally
-            {
-                _purchaseInProgress = false;
-            }
-        }
-
-        private PurchaseResult CheckPrice(IPrice price, string id, out ResourcePrice resources)
-        {
-            resources = price as ResourcePrice;
-            var format = _costHandlers.CheckFormat(price, id);
+            var format = _costHandlers.Prepare(product.Price, id, out var charges);
             if (!format.IsSuccess)
                 return format;
 
-            foreach (var cost in resources.Cost)
-                if (!_costHandlers[cost.Type].CanPay(cost))
-                    return PurchaseResult.Failure(PurchaseResultReason.NotEnoughResources, id, cost.Id);
+            foreach (var charge in charges)
+                if (charge.Source.Participant is { } owner && !owner.Uses(_saves))
+                    throw new ArgumentException($"Purchase and resource '{charge.Source.Id}' must use the same save service.");
 
-            return PurchaseResult.Success(id);
+            var debits = new List<(PurchaseCostHandlers.Charge Charge, Func<ISaveTransaction, bool> Apply)>(charges.Count);
+            foreach (var charge in charges)
+            {
+                var apply = charge.Prepare(_saves);
+                if (apply == null)
+                    return PurchaseResult.Failure(PurchaseResultReason.NotEnoughResources, id, charge.ResourceId);
+
+                debits.Add((charge, apply));
+            }
+
+            if (transaction == null)
+                return PurchaseResult.Success(id);
+
+            foreach (var (charge, apply) in debits)
+                if (charge.Source.Kind != PurchaseSource.SourceKind.Currency && !apply(transaction))
+                    return PurchaseResult.Failure(PurchaseResultReason.NotEnoughResources, id, charge.ResourceId);
+
+            var transactionId = Guid.NewGuid().ToString("N");
+            foreach (var reward in selected)
+                if (string.IsNullOrWhiteSpace(_pending.Add(reward, transactionId)))
+                    return PurchaseResult.Failure(PurchaseResultReason.UnsupportedReward, id, reward.Id);
+
+            foreach (var (charge, apply) in debits)
+                if (charge.Source.Kind == PurchaseSource.SourceKind.Currency && !apply(transaction))
+                    return PurchaseResult.Failure(PurchaseResultReason.NotEnoughResources, id, charge.ResourceId);
+
+            return PurchaseResult.Success(id, transactionId);
         }
     }
 }

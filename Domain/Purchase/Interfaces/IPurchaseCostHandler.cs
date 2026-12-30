@@ -3,7 +3,7 @@ using Core.Resources.Interfaces;
 
 namespace Core.Purchase.Interfaces
 {
-    /// <summary>Проверяет и списывает одну строку цены.</summary>
+    /// <summary>Проверяет формат строки цены и определяет источник списания.</summary>
     public interface IPurchaseCostHandler
     {
         /// <summary>Непустые идентификаторы видов ресурсов, которые можно потратить через этот обработчик.</summary>
@@ -12,10 +12,11 @@ namespace Core.Purchase.Interfaces
         /// <summary>Проверяет формат количества для этого вида без чтения или изменения остатка.</summary>
         bool IsValidCost(IResourceModel cost);
 
-        /// <summary>Хватает ли ресурса для оплаты. Остаток не меняется.</summary>
-        bool CanPay(IResourceModel cost);
-
-        /// <summary>Возвращает true, если удалось списать всю указанную сумму.</summary>
-        bool TryPay(IResourceModel cost);
+        /// <summary>
+        /// Возвращает источник списания для строки цены. Алиасы одного ресурса должны указывать
+        /// один источник. Метод используется при проверке формата и не читает остатки,
+        /// не изменяет состояние и не отправляет уведомления.
+        /// </summary>
+        PurchaseSource Resolve(string type, string id);
     }
 }

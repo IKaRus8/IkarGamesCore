@@ -1,30 +1,21 @@
 ---
 id: IGC-4
 title: Проверять суммы и списывать валюту целиком через TrySpend
-status: Backlog
+status: Done
 assignee: []
 created_date: '2026-12-30T14:07:00Z'
-updated_date: '2026-12-30T14:09:00Z'
+updated_date: '2026-12-30T18:43:00Z'
 labels: []
 dependencies: []
 references:
-  - Domain/Currencies/Currency.cs
-documentation:
-  - Documentation~/PLAN.md
+  - https://github.com/IKaRus8/IkarGamesCore/pull/1
 priority: high
 type: Bug
 ordinal: 4000
 ---
 
-## Description
+## Final Summary
 
-<!-- SECTION:DESCRIPTION:BEGIN -->
-C04 · P0. Владелец правил — Currency. Валидировать сумму и конечность результата во всех публичных операциях, в том числе при вызове через CurrenciesController. Добавить полное списание TrySpend и сохранить документированное ограничение Remove снизу.
-<!-- SECTION:DESCRIPTION:END -->
-
-## Acceptance Criteria
-<!-- AC:BEGIN -->
-- [ ] #1 Отрицательные значения, NaN, бесконечность, переполнение и нехватка на TrySpend не изменяют баланс и данные сохранения.
-- [ ] #2 При успехе списывается вся сумма один раз. Нулевое изменение и отказ не порождают уведомлений. Доставка подтверждённого изменения через IEventBus проверяется в IGC-6.
-- [ ] #3 Тесты проходят через модель и контроллер, в том числе для Remove(-2) и отрицательного Add. Общая проверка доступна владельцу оплаты.
-<!-- AC:END -->
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+TryAdd и TrySpend проверяют сумму и фактическое изменение баланса. При нехватке средств списания нет. [PR #1](https://github.com/IKaRus8/IkarGamesCore/pull/1)
+<!-- SECTION:FINAL_SUMMARY:END -->

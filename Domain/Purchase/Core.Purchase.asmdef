@@ -1,0 +1,21 @@
+{
+    "name": "Core.Purchase",
+    "rootNamespace": "",
+    "references": [
+        "Core.Currencies",
+        "Core.Domain",
+        "Core.Inventory",
+        "Core.Resources",
+        "Core.Rewards",
+        "Core.Saves.Api"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": true
+}

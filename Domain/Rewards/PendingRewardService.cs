@@ -20,6 +20,9 @@ namespace Core.Rewards
             _saves = saves;
         }
 
+        /// <inheritdoc />
+        public bool Uses(ISaveService saves) => ReferenceEquals(_saves, saves) && _inventory.Uses(saves);
+
         public string Add(IResourceModel reward, string source = null)
         {
             var id = Guid.NewGuid().ToString("N");

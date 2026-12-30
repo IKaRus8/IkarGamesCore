@@ -1,38 +1,100 @@
 using System;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using Core.Currencies;
 using Core.Currencies.Interfaces;
+using Core.EffectSystem.Interfaces;
+using Core.Events.Interfaces;
+using Core.Initialization.Interfaces;
 using Core.Inventory.Interfaces;
+using Core.ModifierSystem.Interfaces;
+using Core.Pools.Interfaces;
+using Core.Purchase.Interfaces;
+using Core.ResourceLoader.Interfaces;
+using Core.Resources.Interfaces;
+using Core.Rewards;
+using Core.Rewards.Interfaces;
 using Core.Saves;
 using Core.Saves.Interfaces;
+using Core.ScreenManager.Interfaces;
+using Core.UI;
+using Core.Utilities.Tools;
+using Core.Utilities.Tools.Logger;
 using NUnit.Framework;
 
 namespace Core.Tests.EditMode
 {
     public sealed class AssemblyBoundaryTests
     {
+        private static readonly (Type Api, string Name, string[] AllowedReferences)[] DomainModules =
+        {
+            (typeof(CustomLogger), "Core.Domain", new[] { "Newtonsoft.Json" }),
+            (typeof(IResourceModel), "Core.Resources", Array.Empty<string>()),
+            (typeof(ICurrency), "Core.Currencies", new[] { "Core.Resources", "Core.Saves.Api" }),
+            (typeof(IInventory), "Core.Inventory", new[] { "Core.Domain", "Core.Resources", "Core.Saves.Api" }),
+            (typeof(ISaveService), "Core.Saves.Api", new[] { "Core.Domain" }),
+            (typeof(JsonSaveStore), "Core.Saves.Json",
+                new[] { "Core.Domain", "Core.Inventory", "Core.Resources", "Core.Rewards", "Core.Saves.Api", "Newtonsoft.Json" }),
+            (typeof(IRewardService), "Core.Rewards", new[] { "Core.Domain", "Core.Inventory", "Core.Resources", "Core.Saves.Api" }),
+            (typeof(IPurchaseService), "Core.Purchase",
+                new[] { "Core.Currencies", "Core.Domain", "Core.Inventory", "Core.Resources", "Core.Rewards", "Core.Saves.Api" }),
+            (typeof(IEffectSystem), "Core.EffectSystem", new[] { "Core.Domain" }),
+            (typeof(IModifierSystem<>), "Core.ModifierSystem", new[] { "Core.Domain" })
+        };
+
+        private static readonly (Type Api, string Name)[] UnityModules =
+        {
+            (typeof(CoreInstaller), "Core"),
+            (typeof(CurrencyTMPIconHelper), "Core.Currencies.Unity"),
+            (typeof(IEventBus), "Core.Events"),
+            (typeof(IProjectInitializer), "Core.Initialization"),
+            (typeof(IPoolController<>), "Core.Pools"),
+            (typeof(IResourceLoadService), "Core.ResourceLoader"),
+            (typeof(SaveService), "Core.Saves.Unity"),
+            (typeof(IScreenManager), "Core.ScreenManager"),
+            (typeof(BuyButton), "Core.UI"),
+            (typeof(AsyncLazyLoader<>), "Core.Utilities")
+        };
+
         [Test]
         public void DomainHasOnlyStandardLibraryAndJsonDependencies()
         {
-            var domain = typeof(JsonSaveStore).Assembly;
-            Assert.That(domain.GetName().Name, Is.EqualTo("Core.Domain"));
-            Assert.That(typeof(ICurrency).Assembly, Is.SameAs(domain));
-            Assert.That(typeof(IInventory).Assembly, Is.SameAs(domain));
-            Assert.That(typeof(ISaveService).Assembly, Is.SameAs(domain));
-
-            var dependencies = domain.GetReferencedAssemblies().Select(reference => reference.Name).ToArray();
-            Assert.That(dependencies, Does.Contain("Newtonsoft.Json"));
-            Assert.That(dependencies, Does.Not.Contain("Core"));
-            foreach (var dependency in dependencies)
+            Assert.That(typeof(ChoiceReward).Assembly, Is.SameAs(typeof(IResourceModel).Assembly));
+            foreach (var (api, name, allowedReferences) in DomainModules)
             {
-                Assert.That(dependency is "mscorlib" or "netstandard" or "System" or "Newtonsoft.Json" ||
-                            dependency.StartsWith("System.", StringComparison.Ordinal),
-                    Is.True, $"Unexpected Core.Domain dependency: {dependency}");
+                var assembly = api.Assembly;
+                Assert.That(assembly.GetName().Name, Is.EqualTo(name), api.FullName);
+                var dependencies = assembly.GetReferencedAssemblies().Select(reference => reference.Name);
+                foreach (var dependency in dependencies)
+                {
+                    Assert.That(IsStandardLibrary(dependency) || allowedReferences.Contains(dependency),
+                        Is.True, $"Unexpected {name} dependency: {dependency}");
+                }
             }
-
-            var unityAdapter = typeof(SaveService).Assembly;
-            Assert.That(unityAdapter.GetName().Name, Is.EqualTo("Core"));
-            Assert.That(unityAdapter.GetReferencedAssemblies().Select(reference => reference.Name),
-                Does.Contain(domain.GetName().Name));
         }
+
+        [Test]
+        public void UnitySystemsCompileIntoTheirOwnAssemblies()
+        {
+            foreach (var (api, name) in UnityModules)
+            {
+                Assert.That(api.Assembly.GetName().Name, Is.EqualTo(name), api.FullName);
+            }
+        }
+
+        [Test]
+        public void CoreAssembliesDoNotExposeInternalsToOtherModules()
+        {
+            var assemblies = DomainModules.Select(module => module.Api.Assembly)
+                .Concat(UnityModules.Select(module => module.Api.Assembly));
+            foreach (var assembly in assemblies)
+            {
+                Assert.That(assembly.IsDefined(typeof(InternalsVisibleToAttribute), inherit: false),
+                    Is.False, assembly.GetName().Name);
+            }
+        }
+
+        private static bool IsStandardLibrary(string name) =>
+            name is "mscorlib" or "netstandard" or "System" || name.StartsWith("System.", StringComparison.Ordinal);
     }
 }

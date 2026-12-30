@@ -1,32 +1,22 @@
 ---
 id: IGC-1
 title: Обеспечить атомарную оплату составной цены
-status: Backlog
+status: Done
 assignee: []
 created_date: '2026-12-30T14:07:00Z'
-updated_date: '2026-12-30T14:09:00Z'
+updated_date: '2026-12-30T18:44:00Z'
 labels: []
 dependencies:
   - IGC-4
 references:
-  - Domain/Purchase/PurchaseService.cs
-  - Domain/Saves/JsonSaveStore.cs
-documentation:
-  - Documentation~/PLAN.md
+  - https://github.com/IKaRus8/IkarGamesCore/pull/1
 priority: high
 type: Bug
 ordinal: 1000
 ---
 
-## Description
+## Final Summary
 
-<!-- SECTION:DESCRIPTION:BEGIN -->
-C01 · P0. В PurchaseService согласовать подготовку цены у всех владельцев ресурсов до подтверждения. Разные виды расходов могут использовать один кошелёк. StageBatch группирует запись и сам по себе не отменяет списания. Отдельно различать отказ и принятую оплату, которая ждёт записи на диск.
-<!-- SECTION:DESCRIPTION:END -->
-
-## Acceptance Criteria
-<!-- AC:BEGIN -->
-- [ ] #1 При балансе 10 и двух расходах 6 + 6 одного кошелька покупка отклоняется, остаётся 10, новых наград и уведомлений о списании нет.
-- [ ] #2 При отказе или исключении второго владельца до подтверждения отменены все резервы. Повторное открытие файла подтверждает исходное состояние.
-- [ ] #3 При успехе назначен один комплект наград с одним ID транзакции. Повтор Flush после ошибки не дублирует оплату и выдачу. Проверка доставки подтверждённого результата через IEventBus входит в IGC-6.
-<!-- AC:END -->
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Покупка объединяет цены по ресурсу и проверяет все остатки до списания. Отказ сохраняет баланс, повтор записи не дублирует награды. [PR #1](https://github.com/IKaRus8/IkarGamesCore/pull/1)
+<!-- SECTION:FINAL_SUMMARY:END -->

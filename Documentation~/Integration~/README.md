@@ -1,0 +1,139 @@
+# Проверка подключения IkarGames Core
+
+[IGC-5 и задачи миграции](../backlog/README.md#порядок-реализации) · [План C05–C10](../PLAN.md)
+
+## Чистый проект на Unity 6000.7.1f1
+
+Запускайте PowerShell 7 или новее из корня IkarGamesCore. Укажите местоположение Unity и по одной копии плагинов. В Unity должен быть доступен целевой модуль сборки Windows Standalone. Передавайте каталоги, в которых сохранена структура импортированных плагинов. Для Zenject нужна сборка `Zenject`. В [руководстве пакета](../../README.md#dependencies) указана версия 9.1.0, в прежнем Consumer использовалась копия Extenject с версией 9.2.0 в `Source/package.json`. Для DOTween возьмите заявленную в руководстве версию 1.2.765 с `DOTween.dll` и каталогом `Modules`, содержащим `DOTween.Modules.asmdef` и Audio.
+
+[Генератор](New-IntegrationProject.ps1) создаёт два независимых проекта вне импортируемых ассетов Core. По умолчанию он подключает текущий checkout по `file:`. Для другого локального пакета укажите `$core = @{ CorePath = 'D:\Work\CoreCandidate' }`. Для воспроизведения опубликованной базы v2 укажите `$core = @{ CoreGitRevision = '735ad18655499e67014bf8aa2067f405855ab6f5' }`. Код передаёт выбранный параметр обоим проектам. Для Git-варианта нужен Git в `PATH` и доступ к репозиторию пакета. Unity разрешает зависимости через OpenUPM и реестр Unity.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$unity = 'C:\Program Files\Unity\Hub\Editor\6000.7.1f1\Editor\Unity.exe'
+$plugins = @{
+    ZenjectPath = 'D:\UnityPlugins\Zenject'
+    DOTweenPath = 'D:\UnityPlugins\DOTween'
+}
+$integration = '.\Documentation~\Integration~'
+$newProject = Join-Path $integration 'New-IntegrationProject.ps1'
+$verify = Join-Path $integration 'Test-Integration.ps1'
+$economyCases = Join-Path $integration 'economy-editmode.txt'
+$core = @{}
+$expectedCases = $null
+$runId = [Guid]::NewGuid().ToString('N')
+$withTests = Join-Path $env:TEMP "IkarGamesCore-tests-$runId"
+$player = Join-Path $env:TEMP "IkarGamesCore-player-$runId"
+
+& $newProject -ProjectPath $withTests @plugins @core -WithTestables
+& $newProject -ProjectPath $player @plugins @core
+
+foreach ($project in @($withTests, $player)) {
+    & $unity -batchmode -nographics -buildTarget Win64 -projectPath $project -quit `
+        -executeMethod CoreIntegrationChecks.VerifyImport -logFile "$project\import.log" |
+        Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Ошибка импорта: $project" }
+    & $verify -ProjectPath $project
+}
+
+& $unity -batchmode -nographics -buildTarget Win64 -projectPath $withTests -runTests `
+    -testPlatform EditMode -assemblyNames Core.Tests.EditMode `
+    -testResults "$withTests\editmode.xml" -logFile "$withTests\editmode.log" |
+    Out-Host
+if ($LASTEXITCODE -ne 0) { throw "Ошибка Edit Mode: $withTests" }
+if ($core.Count -eq 0 -and (Test-Path -LiteralPath $economyCases -PathType Leaf)) {
+    $expectedCases = $economyCases
+}
+if ($expectedCases -and !$core.ContainsKey('CoreGitRevision')) {
+    & $verify -TestResults "$withTests\editmode.xml" -ExpectedCases $expectedCases
+} else {
+    & $verify -TestResults "$withTests\editmode.xml"
+}
+
+& $unity -batchmode -nographics -buildTarget Win64 -projectPath $player -quit `
+    -executeMethod CoreIntegrationChecks.BuildPlayer -logFile "$player\player.log" |
+    Out-Host
+if ($LASTEXITCODE -ne 0) { throw "Ошибка сборки Player: $player" }
+```
+
+`VerifyImport` проверяет наличие тестовой сборки в Editor согласно `testables` и её отсутствие в Player. Он создаёт настройки Addressables и добавляет тестовый ассет `core-integration-payload`. [Скрипт проверки](Test-Integration.ps1) с `-ProjectPath` сверяет манифест, lock, зарегистрированные Unity пакеты и собранные asmdef. Сохраните `Packages/manifest.json`, `Packages/packages-lock.json`, `import.log` и `Artifacts/*.tsv` обоих проектов.
+
+Сохраните `editmode.xml` и `editmode.log`. Режим `-TestResults` сравнивает регистрозависимые полные имена в XML, включая параметры `[TestCase]`. Все ожидаемые случаи должны завершиться со статусом `Passed`. Пропущенные, лишние и повторные имена приводят к ошибке.
+
+- Для текущего checkout оставьте `$core = @{}`. Пример проверит [85 исходных имён v2](v2-expected-editmode.txt) и все имена из [дополнительного списка текущей ветки](economy-editmode.txt).
+- Для опубликованного v2.0.0 задайте `CoreGitRevision` с SHA из инструкции выше. Для этой ревизии пример передаёт только `-TestResults` и проверяет **85 исходных случаев**.
+
+Для повторной проверки готового XML выберите команду, соответствующую ревизии отчёта.
+
+```powershell
+# Текущий checkout, 85 исходных случаев и дополнительные из списка
+& $verify -TestResults "$withTests\editmode.xml" -ExpectedCases $economyCases
+
+# Опубликованный v2.0.0, 85 случаев
+& $verify -TestResults "$withTests\editmode.xml"
+```
+
+При проверке произвольного пакета через `-CorePath` задайте `$expectedCases = 'D:\Work\CoreCandidate\extra-editmode.txt'` или передайте этот путь напрямую в `-ExpectedCases`. Файл дополняет 85 имён v2 и содержит по одному новому полному имени NUnit на строку. Если кандидат меняет или убирает исходные случаи, сверяйте его XML с [матрицей сохранённых и заменённых сценариев](#исходное-покрытие-edit-mode).
+
+`BuildPlayer` собирает контент Addressables и Windows Player. Результат сборки записывается в `Artifacts/player-build.txt`, исполняемый файл находится в `Artifacts/Player/CoreIntegration.exe`. Сохраните `player.log` и отчёт сборки.
+
+## Модульный граф текущей ветки
+
+Проверка Unity и `Test-Integration.ps1 -ProjectPath` сопоставляют все пути asmdef в установленном пакете с полным профилем. У v2 пять определений. У модульной ветки 23 определения, включая 10 доменных и 10 Unity-сборок Core, две сборки генератора папок и одну тестовую. К модульному профилю относится любой пакет с путями сверх списка v2. Лишние или недостающие определения приводят к ошибке. [Список модулей](../../README.md#assembly-references)
+
+`VerifyImport` проверяет графы Editor и Player, наличие собранных DLL в Editor и отсутствие ссылок доменных модулей на движок и сборки вне домена. `Test-Integration.ps1 -ProjectPath` сверяет входящие в пакет asmdef, их прямые ссылки и явные DLL с выгрузкой Unity. Сборки только для Editor и `Core.Tests.EditMode` отсутствуют в графе Player. `Core.ScreenManager` напрямую ссылается на `Core.ResourceLoader` и `Unity.Addressables`. Зависимость `Core.UI` от Zenject представлена подключаемой DLL `Zenject-usage.dll`. [Сборка экранов](../../ScreenManager/Core.ScreenManager.asmdef) · [Сборка UI](../../UI/Core.UI.asmdef)
+
+## Граф установки v2
+
+Пять определений опубликованного v2 соответствуют сборкам `Core` и `Core.Domain`, двум сборкам генератора папок и `Core.Tests.EditMode`. Тестовая сборка доступна в Editor при `testables`.
+
+В манифесте потребителя напрямую указаны `com.ikargames.core` и `com.unity.modules.audio` 1.0.0. Режим `-WithTestables` добавляет `com.unity.test-framework` 1.9.0 и `com.ikargames.core` в `testables`. Zenject и DOTween лежат в `Assets/Plugins` потребителя и проверяются отдельно от UPM. В профиле Player проверьте отсутствие прямой записи Test Framework и `testables` в манифесте. Test Framework может оставаться в lock-файле как транзитивная зависимость Addressables.
+
+| Источник | Прямые зависимости |
+| --- | --- |
+| [Манифест пакета v2](https://github.com/IKaRus8/IkarGamesCore/blob/735ad18655499e67014bf8aa2067f405855ab6f5/package.json) | UniTask 2.5.11 и UniRx 7.1.0 через OpenUPM. Addressables 4.2.0, Newtonsoft.Json 3.2.2, UGUI 2.7.0 и модули Unity `physics2d`, `uielements`, `unitywebrequestwww` версии 1.0.0. |
+| [Core.asmdef](https://github.com/IKaRus8/IkarGamesCore/blob/735ad18655499e67014bf8aa2067f405855ab6f5/Core.asmdef) | `Core.Domain`, `UnityEngine.UI`, `Unity.TextMeshPro`, `UniRx`, `UniTask`, `Unity.ResourceManager`, `Unity.Addressables`, `UniTask.Addressables`, `Zenject`. Ссылку на `DOTween.dll` Unity даёт как на импортированный плагин. |
+| [Core.Domain.asmdef](https://github.com/IKaRus8/IkarGamesCore/blob/735ad18655499e67014bf8aa2067f405855ab6f5/Domain/Core.Domain.asmdef) | Стандартная библиотека и `Newtonsoft.Json.dll`. Ссылки на движок отключены. |
+| [Core.Tests.EditMode.asmdef](https://github.com/IKaRus8/IkarGamesCore/blob/735ad18655499e67014bf8aa2067f405855ab6f5/Tests/EditMode/Core.Tests.EditMode.asmdef) | Только Editor с `UNITY_INCLUDE_TESTS`. Ссылки на `Core.Domain`, `Core`, `FolderStructureGenerator`, `UniRx`, `UniTask`, `Unity.Addressables`, `UnityEngine.UI`, `Unity.TextMeshPro`, `Unity.ResourceManager`, `Zenject`, `UnityEngine.TestRunner`, `UnityEditor.TestRunner`, `Newtonsoft.Json.dll` и `nunit.framework.dll`. |
+
+В `packages-lock.json` корневые зависимости проекта имеют `depth: 0`, прямые зависимости Core в чистом проекте начинаются с `depth: 1`. Сверяйте `source`, версии, `dependencies` и SHA для Git-подключения. В логе импорта также проверяйте, что тестовая сборка доступна в тестовом профиле. В прежнем Consumer с `testables` наблюдались следующие рёбра графа. Имена встроенных модулей во всех строках этой таблицы приведены без префикса `com.unity.modules.`.
+
+| Пакет | Транзитивные зависимости в прежнем Consumer |
+| --- | --- |
+| Addressables 4.2.0 | Scriptable Build Pipeline 4.0.3, Profiling Core (запрошено 1.0.2, разрешено 1.0.3), Test Framework (запрошено 1.4.5), `assetbundle`, `jsonserialize`, `imageconversion`, `unitywebrequest`, `unitywebrequestassetbundle`. Scriptable Build Pipeline также требует Test Framework 1.4.5 и `assetbundle`. |
+| Test Framework 1.9.0 | `com.unity.ext.nunit` (запрошено 2.1.0, разрешено 2.1.1) и `jsonserialize`. Прямая запись потребителя в тестовом профиле задала версию 1.9.0 при транзитивном требовании 1.4.5. |
+| UGUI 2.7.0 | `ui` и `imgui`. Сборки `UnityEngine.UI` и `Unity.TextMeshPro` входят в UGUI, отдельной записи TMP в этом lock нет. |
+| `uielements` | `ui`, `imgui`, `jsonserialize`, `hierarchycore`, `physics`, `animation` и `accessibility`. |
+| `physics2d` и `unitywebrequestwww` | Первый требует `physicscore2d`. Второй требует `unitywebrequest`, `unitywebrequestassetbundle`, `unitywebrequestaudio`, `audio`, `assetbundle` и `imageconversion`. `unitywebrequestassetbundle` зависит от `assetbundle` и `unitywebrequest`, `unitywebrequestaudio` от `unitywebrequest` и `audio`. |
+
+## Проверка сокращённых зависимостей C10
+
+В C10 повторите проверки на кандидате без UniRx, UGUI/TMP и DOTween. Проверьте отдельно `physics2d` и `unitywebrequestwww`, включая оставшиеся пути к ним в lock и потребителей их API. Для UniTask 2.5.11 проверьте импорт `UniTask.TextMeshPro` и `UniTask.DOTween` без соответствующих пакетов и плагинов, для Zenject проверьте конфигурацию без UniRx. `uielements` и его зависимости остаются в графе. Для локального кандидата передайте `-CorePath` и опустите `-DOTweenPath`. Тогда генератор пропустит копирование DOTween и прямую запись модуля Audio.
+
+## Исходное покрытие Edit Mode
+
+База v2.0.0 привязана к `735ad18655499e67014bf8aa2067f405855ab6f5`. В прежнем отдельном Consumer на Unity 6000.7.1f1 Git-пакет импортировался со свежим lock. Отчёт `Logs/WA139/consumer-v2-git/report.json` в рабочем каталоге WordArena фиксирует 85 прошедших случаев и 0 ошибок компиляции. Прямой прогон той же ревизии пакета в WordArena подтверждает те же 85 имён и результатов `Passed` по `expected.txt` и `results.xml` в `Logs/WordArenaQA/qa-direct-core-20261230-162620-461/`. Эти отчёты относятся к исходному пакету. Приведённые выше команды задают проверку нового генератора, двух профилей и Player.
+
+| Фикстура | Случаев | Что проверить после C06–C10 |
+| --- | ---: | --- |
+| [AssemblyBoundaryTests](../../Tests/EditMode/AssemblyBoundaryTests.cs) | 1 | C06 сохраняет независимость `Core.Domain` от Unity и `Core`, включая новый контракт шины. C10 дополнительно проверяет снятие ссылок в манифесте и asmdef. |
+| [BuyButtonTests](../../Tests/EditMode/BuyButtonTests.cs) | 1 | C09 переносит проверку маппинга и запасного ID иконки в потребителя, которому принадлежат цены и иконки. В примере UI Toolkit проверить результат покупки целиком, включая причину и `TransactionId`, одно действие на клик после повторной привязки и доступность повторной попытки после ошибки или отмены. C10 удаляет зависимости TMP из тестовой сборки. |
+| [CurrencyObservationTests](../../Tests/EditMode/CurrencyObservationTests.cs) | 1 | C06 заменяет `ValueRx` на явное чтение текущего баланса и подписку на будущие изменения. Нулевое изменение и освобождённая подписка не уведомляют представление. Обработчик видит новый баланс и значение, уже переданное в буфер сохранения. Чужие ID и контексты фильтруются. |
+| [CustomEconomyTests](../../Tests/EditMode/CustomEconomyTests.cs) | 12 | Сохранить покупку и восстановление балансов, предметов и отложенных наград, все отказы формата и типов, группировку цены по типу и ID, снимки отложенной и немедленной выдачи. В C06 утверждения о балансе используют явное чтение вместо `ValueRx`. |
+| [EconomyStorageTests](../../Tests/EditMode/EconomyStorageTests.cs) | 9 | C06 заменяет один случай старой подписки сохранения проверкой кэширования модели, чтения сохранённого значения и записи при изменении через владельца даже без внешних подписчиков. Сохранить восемь случаев количества, конфликта типа и отказов инвентаря, отсутствующих ID и пустых ключей хранилища. |
+| [EffectTests](../../Tests/EditMode/EffectTests.cs) | 8 | Сохранить предел стеков, изоляцию цели, выбранное уменьшение длительности, удаление и пять вариантов неверных параметров. В семи случаях C06 меняет `EffectsChanged` на типизированную доставку, проверяет чтение обновлённого состояния и отсутствие событий при отказе. Случай удаления проверяет само состояние. |
+| [EventBusTests](../../Tests/EditMode/EventBusTests.cs) | 8 | C06 сохраняет доставку только будущих событий точного типа с изоляцией шин, поведение при досрочной отписке и завершении владельца, отмену во время доставки, вложенный порядок, исключение обработчика, завершение шины и проверку аргументов. |
+| [InitializationAndLazyLoadingTests](../../Tests/EditMode/InitializationAndLazyLoadingTests.cs) | 6 | Четыре случая инициализации перенести на типизированное событие C06. Сохранить порядок фаз, прогресс `0, ⅓, ⅔, 1` и `0, 1` для пустого запуска, отдельно обязательную и необязательную ошибку. Сохранить два случая общего ленивого запроса, сброса, ошибки и повторной загрузки. |
+| [ModifierAndStatsTests](../../Tests/EditMode/ModifierAndStatsTests.cs) | 7 | Сохранить пять расчётных случаев. Два случая перевести в C06 с `SubscribeChanged` на сообщения шины. Сохранить изоляцию сущностей, снимок после удаления, отсутствие сообщения о дубле и независимое освобождение двух регистраций одного обработчика. |
+| [ResourceAndNavigationTests](../../Tests/EditMode/ResourceAndNavigationTests.cs) | 10 | Сохранить пять случаев времени жизни, валидации загрузки и отмены запросов пула, а также отказ открытия без контейнера или при отмене. В C07/C08 сохранить четыре сценария на новом UI Toolkit. Проверить две блокировки и `CloseAll`, включённость корней и снятие регистрации, единственный фон попапа и его снятие, восстановление фильтров вложенных и поздних регистраций. Проверять состояние и поведение UI Toolkit взамен утверждений о `Canvas`, `Image` и `GraphicRaycaster`. |
+| [ResourceLoadServiceTests](../../Tests/EditMode/ResourceLoadServiceTests.cs) | 3 | Сохранить для C08/C10 совместное использование Addressables-загрузки, освобождение после ухода последнего владельца, отдельную отмену ожиданий и повтор после отказа. В тестах используется управляемый провайдер Addressables. |
+| [SaveServiceTests](../../Tests/EditMode/SaveServiceTests.cs) | 10 | Сохранить для C07 DI-путь и конвертеры, чистый старт, запись при `Dispose`, отсрочку записи до завершения вложенных групп `StageBatch`, удаление, откат после повреждения или отсутствия файла, ручной повтор после ошибки и защиту нечитаемой или более новой версии. |
+| [UtilityTests](../../Tests/EditMode/UtilityTests.cs) | 9 | Сохранить восемь случаев JSON, структуры папок и перемешивания. C07 удаляет один тест `ObserveCollectionChanged` вместе с API. Для оставшегося потребителя проверять, что его список обновляется на каждое нужное изменение и перестаёт обновляться после освобождения владельца. |
+| **Всего** | **85** | Результаты новых сценариев фиксируются по мере реализации C06–C10. |
+
+## Что добавить к исходному покрытию
+
+- **C06.** Проверить одну шину у проектного и сценового потребителя с одним уведомлением на изменение, повторное открытие экрана без двойной подписки и изоляцию двух владельцев с одинаковыми ID. Добавить независимую от Unity проверку контракта домена.
+- **C07.** Файловые Edit Mode тесты проверяют явный `Flush` и `Dispose`. В Play Mode проверить интервал три секунды при `timeScale = 0`, штатный callback паузы, финальный `Flush`, автоматический повтор после сбоя и остановку фоновой работы после освобождения. Пройти сценарии через DI и `new SaveService(path)`. Проверить повторное освобождение блокировки при второй активной блокировке.
+- **C08.** Утверждения о слоях и состоянии элементов дополняются Play Mode сценарием с реальными кликами, клавиатурой и захватом указателя. Открыть через Addressables окно и два попапа, закрыть через `Back`, проверить фон и ввод только верхнего слоя. Проверить закрытие во время загрузки, смену контейнера, повторное открытие того же ID и отказ префаба без `UIDocument` до записи в историю.
+- **C09–C10.** Проверить UI Toolkit сценарий покупки по результату и повторным нажатиям. Отдельно подтвердить импорт и сборку чистого Player на сокращённом графе. Сборка Player и управляемый провайдер в исходных тестах оставляют отдельную проверку загрузки реального Addressables-ассета в запущенном Player.

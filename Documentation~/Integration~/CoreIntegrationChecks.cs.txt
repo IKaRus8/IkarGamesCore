@@ -1,0 +1,231 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.AddressableAssets;
+using UnityEditor.AddressableAssets.Settings;
+using UnityEditor.Build.Reporting;
+using UnityEditor.Compilation;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using PackageInfo = UnityEditor.PackageManager.PackageInfo;
+
+public static class CoreIntegrationChecks
+{
+    private const string CorePackage = "com.ikargames.core";
+    private const string CoreTests = "Core.Tests.EditMode";
+    private const string ScenePath = "Assets/CoreIntegration.unity";
+    private const string PayloadPath = "Assets/CoreIntegrationPayload.txt";
+    private const string DOTweenPath = "Assets/Plugins/DOTween/DOTween.dll";
+
+    private static readonly string[] V2AssemblyPaths =
+    {
+        "Core.asmdef",
+        "Domain/Core.Domain.asmdef",
+        "FolderStructureGenerator/FolderStructureGenerator.asmdef",
+        "FolderStructureGenerator/Editor/FolderStructureGenerator.Editor.asmdef",
+        "Tests/EditMode/Core.Tests.EditMode.asmdef"
+    };
+
+    private static readonly string[] ModularAssemblyPaths =
+    {
+        "Currencies/Core.Currencies.Unity.asmdef",
+        "Domain/Currencies/Core.Currencies.asmdef",
+        "Domain/EffectSystem/Core.EffectSystem.asmdef",
+        "Domain/Inventory/Core.Inventory.asmdef",
+        "Domain/ModifierSystem/Core.ModifierSystem.asmdef",
+        "Domain/Purchase/Core.Purchase.asmdef",
+        "Domain/Resources/Core.Resources.asmdef",
+        "Domain/Rewards/Core.Rewards.asmdef",
+        "Domain/Saves/Core.Saves.Json.asmdef",
+        "Domain/Saves/Interfaces/Core.Saves.Api.asmdef",
+        "Events/Core.Events.asmdef",
+        "Initialization/Core.Initialization.asmdef",
+        "Pools/Core.Pools.asmdef",
+        "ResourceLoader/Core.ResourceLoader.asmdef",
+        "Saves/Core.Saves.Unity.asmdef",
+        "ScreenManager/Core.ScreenManager.asmdef",
+        "UI/Core.UI.asmdef",
+        "Utilities/Core.Utilities.asmdef"
+    };
+
+    public static void VerifyImport()
+    {
+        Require(Application.unityVersion == "6000.7.1f1", $"Unexpected Unity version: {Application.unityVersion}");
+        Require(EditorUserBuildSettings.activeBuildTarget == BuildTarget.StandaloneWindows64,
+            "Run the Editor with -buildTarget Win64.");
+        Require(!EditorUtility.scriptCompilationFailed, "Editor script compilation failed.");
+        var manifest = JsonUtility.FromJson<ProjectManifest>(File.ReadAllText("Packages/manifest.json"));
+        bool withTestables = manifest.testables?.Contains(CorePackage) == true;
+        var packages = PackageInfo.GetAllRegisteredPackages().OrderBy(package => package.name, StringComparer.Ordinal).ToArray();
+        var corePackage = packages.Single(package => package.name == CorePackage);
+        var assemblyPaths = ResolveAssemblyPaths(corePackage.resolvedPath);
+        var editorAssemblies = CompilationPipeline.GetAssemblies(AssembliesType.Editor);
+        var playerAssemblies = CompilationPipeline.GetAssemblies(AssembliesType.Player);
+        VerifyAssemblies(editorAssemblies, AssembliesType.Editor, withTestables, assemblyPaths);
+        VerifyAssemblies(playerAssemblies, AssembliesType.Player, false, assemblyPaths);
+
+        var settings = AddressableAssetSettingsDefaultObject.GetSettings(true);
+        Require(settings != null && settings.DefaultGroup != null, "Addressables settings or default group are missing.");
+        if (!File.Exists(PayloadPath))
+        {
+            File.WriteAllText(PayloadPath, "IkarGames Core integration");
+            AssetDatabase.ImportAsset(PayloadPath, ImportAssetOptions.ForceSynchronousImport);
+        }
+
+        string guid = AssetDatabase.AssetPathToGUID(PayloadPath);
+        Require(!string.IsNullOrEmpty(guid), "Addressables payload was not imported.");
+        settings.CreateOrMoveEntry(guid, settings.DefaultGroup).address = "core-integration-payload";
+        AssetDatabase.SaveAssets();
+
+        File.WriteAllLines("Artifacts/registered-packages.tsv", new[] { "name\tversion\tsource\tpackageId\tresolvedPath" }
+            .Concat(packages.Select(package =>
+                $"{package.name}\t{package.version}\t{package.source}\t{package.packageId}\t{package.resolvedPath}")));
+        WriteAssemblies("editor-assemblies", editorAssemblies);
+        WriteAssemblies("player-assemblies", playerAssemblies);
+        File.WriteAllText("Artifacts/import.txt", $"Unity {Application.unityVersion}; Core testables={withTestables}");
+    }
+
+    public static void BuildPlayer()
+    {
+        VerifyImport();
+        if (!File.Exists(ScenePath))
+        {
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            Require(EditorSceneManager.SaveScene(scene, ScenePath), "Could not save the integration scene.");
+        }
+
+        AddressableAssetSettings.BuildPlayerContent(out var addressablesResult);
+        Require(addressablesResult != null && string.IsNullOrEmpty(addressablesResult.Error),
+            $"Addressables build failed: {addressablesResult?.Error}");
+        const string playerPath = "Artifacts/Player/CoreIntegration.exe";
+        Directory.CreateDirectory(Path.GetDirectoryName(playerPath));
+        BuildReport report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+        {
+            scenes = new[] { ScenePath },
+            locationPathName = playerPath,
+            target = BuildTarget.StandaloneWindows64,
+            options = BuildOptions.None
+        });
+        var summary = report.summary;
+        File.WriteAllText("Artifacts/player-build.txt",
+            $"{summary.result}; errors={summary.totalErrors}; warnings={summary.totalWarnings}; output={summary.outputPath}");
+        Require(summary.result == BuildResult.Succeeded && summary.totalErrors == 0 && File.Exists(playerPath),
+            $"Player build failed: {summary.result} ({summary.totalErrors} errors).");
+    }
+
+    private static string[] ResolveAssemblyPaths(string packagePath)
+    {
+        var actualPaths = Directory.EnumerateFiles(packagePath, "*.asmdef", SearchOption.AllDirectories)
+            .Select(path => Path.GetRelativePath(packagePath, path).Replace('\\', '/'))
+            .ToHashSet(StringComparer.Ordinal);
+        bool modular = actualPaths.Except(V2AssemblyPaths).Any();
+        var expectedPaths = modular ? V2AssemblyPaths.Concat(ModularAssemblyPaths).ToArray() : V2AssemblyPaths;
+        VerifySet(actualPaths, expectedPaths, "Core package assembly definitions");
+        return expectedPaths;
+    }
+
+    private static void VerifyAssemblies(Assembly[] assemblies, AssembliesType target, bool expectCoreTests,
+        string[] assemblyPaths)
+    {
+        string packagePrefix = $"Packages/{CorePackage}/";
+        var byName = assemblies.ToDictionary(assembly => assembly.name, StringComparer.Ordinal);
+        var expectedPaths = assemblyPaths
+            .Where(path => target == AssembliesType.Editor || !path.EndsWith("/FolderStructureGenerator.Editor.asmdef",
+                StringComparison.Ordinal))
+            .Where(path => expectCoreTests || Path.GetFileNameWithoutExtension(path) != CoreTests)
+            .ToDictionary(path => Path.GetFileNameWithoutExtension(path), path => packagePrefix + path,
+                StringComparer.Ordinal);
+        var packageAssemblies = assemblies.Where(assembly => assembly.name == "Core" ||
+            assembly.name.StartsWith("Core.", StringComparison.Ordinal) ||
+            CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assembly.name)
+                ?.StartsWith(packagePrefix, StringComparison.Ordinal) == true);
+        VerifySet(packageAssemblies.Select(assembly => assembly.name), expectedPaths.Keys, $"{target} Core assemblies");
+        Require(byName.ContainsKey("Zenject"), $"Zenject is missing from the {target} compilation graph.");
+
+        foreach (var pair in expectedPaths)
+        {
+            var assembly = byName[pair.Key];
+            string asmdefPath = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assembly.name);
+            Require(asmdefPath == pair.Value, $"Expected {assembly.name} at {pair.Value} for {target}; found {asmdefPath}.");
+            if (target == AssembliesType.Editor)
+            {
+                Require(File.Exists(assembly.outputPath), $"{assembly.name} has no compiled Editor DLL at {assembly.outputPath}.");
+            }
+        }
+
+        var domainNames = assemblyPaths.Where(path => path.StartsWith("Domain/", StringComparison.Ordinal))
+            .Select(path => Path.GetFileNameWithoutExtension(path)).ToHashSet(StringComparer.Ordinal);
+        foreach (string name in domainNames)
+        {
+            var domain = byName[name];
+            var externalAssemblies = domain.assemblyReferences
+                .Where(reference => !domainNames.Contains(reference.name))
+                .Select(reference => reference.name);
+            var engineLibraries = domain.compiledAssemblyReferences
+                .Select(path => Path.GetFileNameWithoutExtension(path))
+                .Where(reference => reference == "UnityEngine" ||
+                    reference.StartsWith("UnityEngine.", StringComparison.Ordinal) ||
+                    reference == "UnityEditor" ||
+                    reference.StartsWith("UnityEditor.", StringComparison.Ordinal) &&
+                    reference.EndsWith("Module", StringComparison.Ordinal));
+            string forbidden = string.Join(", ", externalAssemblies.Concat(engineLibraries));
+            Require(forbidden.Length == 0, $"{name} has forbidden {target} dependencies: {forbidden}.");
+        }
+
+        bool modular = expectedPaths.ContainsKey("Core.Utilities");
+        if (modular || Directory.Exists(Path.GetDirectoryName(DOTweenPath)))
+        {
+            string owner = modular ? "Core.Utilities" : "Core";
+            string dotween = Path.GetFullPath(DOTweenPath);
+            Require(byName[owner].compiledAssemblyReferences.Any(reference =>
+                    string.Equals(Path.GetFullPath(reference), dotween, StringComparison.OrdinalIgnoreCase)),
+                $"{owner} must reference {DOTweenPath} for {target}.");
+            Require(byName.ContainsKey("DOTween.Modules"), $"DOTween.Modules must compile for {target}.");
+        }
+    }
+
+    private static void VerifySet(IEnumerable<string> actual, IEnumerable<string> expected, string description)
+    {
+        var actualNames = actual.ToHashSet(StringComparer.Ordinal);
+        var expectedNames = expected.ToHashSet(StringComparer.Ordinal);
+        if (!actualNames.SetEquals(expectedNames))
+        {
+            string missing = string.Join(", ", expectedNames.Except(actualNames).OrderBy(name => name, StringComparer.Ordinal));
+            string unexpected = string.Join(", ", actualNames.Except(expectedNames).OrderBy(name => name, StringComparer.Ordinal));
+            throw new InvalidOperationException($"{description}: missing [{missing}]; unexpected [{unexpected}].");
+        }
+    }
+
+    private static void WriteAssemblies(string name, Assembly[] assemblies)
+    {
+        var lines = new List<string>
+        {
+            "name\tasmdef\tassemblyReferences\tcompiledReferences"
+        };
+        foreach (var assembly in assemblies.OrderBy(assembly => assembly.name, StringComparer.Ordinal))
+        {
+            string asmdef = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assembly.name);
+            string references = string.Join(",", assembly.assemblyReferences.Select(reference => reference.name));
+            string binaries = string.Join(",", assembly.compiledAssemblyReferences.Select(path => Path.GetFileName(path)));
+            lines.Add($"{assembly.name}\t{asmdef}\t{references}\t{binaries}");
+        }
+
+        File.WriteAllLines($"Artifacts/{name}.tsv", lines);
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition)
+        {
+            throw new InvalidOperationException(message);
+        }
+    }
+
+    [Serializable]
+    private sealed class ProjectManifest
+    {
+        public string[] testables = Array.Empty<string>();
+    }
+}

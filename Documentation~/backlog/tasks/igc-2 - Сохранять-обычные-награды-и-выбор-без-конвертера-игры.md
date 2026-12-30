@@ -1,32 +1,22 @@
 ---
 id: IGC-2
 title: Сохранять обычные награды и выбор без конвертера игры
-status: Backlog
+status: Done
 assignee: []
 created_date: '2026-12-30T14:07:00Z'
-updated_date: '2026-12-30T14:07:00Z'
+updated_date: '2026-12-30T18:44:00Z'
 labels: []
 dependencies:
   - IGC-3
 references:
-  - Domain/Rewards/PendingReward.cs
-  - Domain/Saves/JsonSaveStore.cs
-documentation:
-  - Documentation~/PLAN.md
+  - https://github.com/IKaRus8/IkarGamesCore/pull/1
 priority: high
 type: Bug
 ordinal: 2000
 ---
 
-## Description
+## Final Summary
 
-<!-- SECTION:DESCRIPTION:BEGIN -->
-C02 · P0. Core отвечает за запись и чтение собственных PendingReward и ChoiceReward в JsonSaveStore. Сейчас чтение абстрактного InventoryItem может упасть сразу после Flush. Оставить проекту поддержку его предметов и приоритет явно заданного конвертера.
-<!-- SECTION:DESCRIPTION:END -->
-
-## Acceptance Criteria
-<!-- AC:BEGIN -->
-- [ ] #1 В обычном хранилище без конвертера игры купить награду и выбор из двух вариантов. Очередь читается сразу после Flush и после открытия файла.
-- [ ] #2 ID записи, источник, типы, суммы и порядок вариантов сохраняются. Выбор второго варианта применяется ровно один раз и не оставляет запись в очереди.
-- [ ] #3 Профиль v2 с конвертером потребителя читается без потери предметов. Пример и тесты проверяют оба вида наград, включая вариант ChoiceReward.
-<!-- AC:END -->
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Обычные награды и выбор восстанавливаются после перезапуска без конвертера игры. Выбранный вариант выдаётся один раз. [PR #1](https://github.com/IKaRus8/IkarGamesCore/pull/1)
+<!-- SECTION:FINAL_SUMMARY:END -->

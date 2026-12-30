@@ -1,6 +1,6 @@
 # IkarGames Core
 
-`com.ikargames.core` provides shared gameplay services and Unity integrations. `Core.Domain` contains currencies, inventory, purchases, rewards, JSON saves, effects, and modifier calculations. `Core` supplies Unity adapters, Zenject installers, Addressables loading, lifetime management, and screen infrastructure. The package targets Unity `6000.7.1f1`.
+`com.ikargames.core` provides shared gameplay services and Unity integrations. The package includes domain APIs for currencies, inventory, purchases, rewards, JSON saves, effects, and modifiers, alongside Unity modules for Zenject, Addressables, resource lifetimes, and screens. The package targets Unity `6000.7.1f1`.
 
 ## Install
 
@@ -37,7 +37,7 @@ With the registry in place, you can also use **Package Manager → Add package f
 | Consumer project | DOTween | `1.2.765`, including `Modules` and the `DOTween.Modules` assembly. Enable `com.unity.modules.audio` `1.0.0` when importing the DOTween Audio module. |
 | Consumer project, for tests | `com.unity.test-framework` | `1.9.0` |
 
-If your application uses assembly definitions, reference `Core` for Unity adapters and `Core.Domain` when you use its domain contracts or models. A project that uses purchases or rewards supplies its own handlers for its resource kinds and provides its item factory and JSON converters as needed.
+For v2.0.0, reference `Core` from assemblies that use Unity adapters and `Core.Domain` from assemblies that use domain contracts or models. A project that uses purchases or rewards supplies its own handlers for its resource kinds and provides its item factory and JSON converters as needed.
 
 ## Resource types in v2
 
@@ -49,9 +49,108 @@ Define resource types as string constants in the consuming project. `IResourceMo
 
 ## Example
 
-The Edit Mode example wires custom currency and inventory handlers into purchases and rewards and checks balances, items, and pending rewards after reopening the save file. Use `PurchaseCostHandlers.CheckFormat` to validate price rows and grouped totals during catalog loading. `IPurchaseService.Check` also checks whether the player can pay. [CustomEconomyTests.cs](Tests/EditMode/CustomEconomyTests.cs)
+The v2.0.0 Edit Mode example wires custom currency and inventory handlers into purchases and rewards and checks balances, items, and pending rewards after reopening the save file. Use `PurchaseCostHandlers.CheckFormat` to validate price rows and grouped totals during catalog loading. `IPurchaseService.Check` also checks whether the player can pay. [v2.0.0 economy tests](https://github.com/IKaRus8/IkarGamesCore/blob/v2.0.0/Tests/EditMode/CustomEconomyTests.cs)
 
 `BuyButton.Initialize` accepts an optional function that maps resource IDs to TMP sprite names. The button uses the resource ID as the default sprite name. Use `SubscribeChanged` on `IModifierSystem<TStat>` to observe changes and dispose the subscription with its owner.
+
+## Upgrade from v2 to 3.0
+
+The API and assembly layout below describe the current checkout. The published install example above is pinned to v2.0.0.
+
+### Assembly references
+
+Keep `Core` if you use the shared Unity installer. Add direct assembly references for the APIs your consumer code uses. For example, code that constructs a `ResourceModel` and calls a purchase service references `Core.Resources` and `Core.Purchase`. Code that implements `ISaveService` references `Core.Saves.Api`. The domain assemblies compile without Unity engine references.
+
+| Domain | Unity |
+| --- | --- |
+| [Core.Domain](Domain/Core.Domain.asmdef) | [Core](Core.asmdef) |
+| [Core.Resources](Domain/Resources/Core.Resources.asmdef) | [Core.ResourceLoader](ResourceLoader/Core.ResourceLoader.asmdef) |
+| [Core.Currencies](Domain/Currencies/Core.Currencies.asmdef) | [Core.Currencies.Unity](Currencies/Core.Currencies.Unity.asmdef) |
+| [Core.Inventory](Domain/Inventory/Core.Inventory.asmdef) | [Core.Events](Events/Core.Events.asmdef) |
+| [Core.Saves.Api](Domain/Saves/Interfaces/Core.Saves.Api.asmdef) | [Core.Saves.Unity](Saves/Core.Saves.Unity.asmdef) |
+| [Core.Saves.Json](Domain/Saves/Core.Saves.Json.asmdef) | [Core.Initialization](Initialization/Core.Initialization.asmdef) |
+| [Core.Rewards](Domain/Rewards/Core.Rewards.asmdef) | [Core.ScreenManager](ScreenManager/Core.ScreenManager.asmdef) |
+| [Core.Purchase](Domain/Purchase/Core.Purchase.asmdef) | [Core.UI](UI/Core.UI.asmdef) |
+| [Core.EffectSystem](Domain/EffectSystem/Core.EffectSystem.asmdef) | [Core.Pools](Pools/Core.Pools.asmdef) |
+| [Core.ModifierSystem](Domain/ModifierSystem/Core.ModifierSystem.asmdef) | [Core.Utilities](Utilities/Core.Utilities.asmdef) |
+
+For Unity consumers, `Core.ScreenManager` references `Unity.Addressables` directly, and `Core.UI` uses the precompiled `Zenject-usage.dll` for its injection attributes. Install Zenject for modules that use its runtime assembly.
+
+The separate tool and test assemblies are [FolderStructureGenerator](FolderStructureGenerator/FolderStructureGenerator.asmdef), [FolderStructureGenerator.Editor](FolderStructureGenerator/Editor/FolderStructureGenerator.Editor.asmdef), and [Core.Tests.EditMode](Tests/EditMode/Core.Tests.EditMode.asmdef).
+
+### Currency operations
+
+Replace `ICurrency.Add(amount)` with `TryAdd(amount)` and `ICurrenciesController.AddCurrency(id, amount)` with `TryAddCurrency(id, amount)`. Return the result from a currency reward handler so a rejected credit remains pending. Use `TrySpend(amount)` on an `ICurrency` to debit the full amount or leave the balance unchanged. `Remove(amount)` and `RemoveCurrency(id, amount)` clamp an overdraw to the available balance. Direct credits and spends accept zero without changing the balance. [Currency contract](Domain/Currencies/Interfaces/ICurrency.cs) · [Controller contract](Domain/Currencies/Interfaces/ICurrenciesController.cs)
+
+```csharp
+public bool TryApplyReward(IResourceModel reward) =>
+    _currencies.TryAddCurrency(reward.Id, reward.Amount);
+```
+
+### Purchase sources
+
+Replace v2 `CanPay` and `TryPay`, or `TryReserve` from an earlier checkout, with `IPurchaseCostHandler.Resolve(string type, string id)`. Keep `IsValidCost` and `Resolve` free of balance reads and side effects so `PurchaseCostHandlers.CheckFormat(price, productId)` can validate a `ResourcePrice` during catalog loading. Use an empty `ResourcePrice` for a free purchase. [Cost handler contract](Domain/Purchase/Interfaces/IPurchaseCostHandler.cs)
+
+These handler fragments resolve a wallet and a consumable item. `_currencies` and `_inventory` are the shared controller and inventory, and `ToolItem` is a project subtype of `ConsumableInventoryItem`. [Economy tests](Tests/EditMode/CustomEconomyTests.cs)
+
+```csharp
+// Wallet handler for the Timber resource type.
+public IEnumerable<string> SupportedTypes { get; } = new[] { "Timber" };
+public bool IsValidCost(IResourceModel cost) => cost.Id == "wood";
+
+public PurchaseSource Resolve(string type, string id) =>
+    PurchaseSource.Currency(_currencies, id);
+```
+
+```csharp
+// Inventory handler for the equipment.tool resource type.
+public IEnumerable<string> SupportedTypes { get; } = new[] { "equipment.tool" };
+public bool IsValidCost(IResourceModel cost) =>
+    cost.Id == "hammer" && cost.Amount is >= 1 and <= 6 && cost.Amount % 1 == 0;
+
+public PurchaseSource Resolve(string type, string id) =>
+    PurchaseSource.Item<ToolItem>(_inventory, id, type);
+```
+
+A custom cost can resolve to a project save key outside the reserved `save.` namespace. For example, a handler for `coupon` and `voucher` can debit one stored counter.
+
+```csharp
+public IEnumerable<string> SupportedTypes { get; } = new[] { "coupon", "voucher" };
+public bool IsValidCost(IResourceModel cost) =>
+    cost.Amount % 1 == 0 && (double)cost.Amount <= int.MaxValue;
+
+public PurchaseSource Resolve(string type, string id) =>
+    PurchaseSource.Project<int>("project.coupons", SpendCoupons);
+
+private static (bool Success, int Remaining) SpendCoupons(int balance, float amount) =>
+    (double)amount <= balance ? (true, balance - (int)amount) : (false, balance);
+```
+
+Aliases of a project key must use the same value type, equal calculation delegates and equal defaults. Use a shared method for the calculation. It receives the saved value and the grouped amount and returns the proposed replacement. Return an immutable value or a copy and keep writes, direct mutations and notifications out of the calculation. [Project source tests](Tests/EditMode/AtomicPurchaseTests.cs)
+
+Core validates the original rows, resolves their actual resources, and groups aliases by source kind and resolved ID before checking availability or debiting. Each alias's format rules also apply to the combined amount when it differs from that alias's already validated amount. Wallet and inventory aliases of one source must use the same owner. For example, two cost types that charge 6 each from the same wallet require 12 and produce one debit. `ResourcePrice.Cost` is for displaying rows grouped by the original `(Type, Id)`. If any display group cannot be represented within the required precision, `Cost` returns every original row in input order. [Cost grouping](Domain/Purchase/PurchaseCostHandlers.cs) · [Display price](Domain/Purchase/ResourcePrice.cs)
+
+The actual wallet change must be exact for whole units. For a fractional change, the error can be at most 0.001% of the amount being credited or debited. For a purchase that amount is the total for the resolved wallet. When grouping a price, a group of whole rows must be exactly representable. A group with a fractional row can round by at most 0.001% of its smallest source row. [Currency precision](Domain/Currencies/Currency.cs) · [Price grouping](Domain/Purchase/ResourcePrice.cs)
+
+### Purchase results and save services
+
+`Check` and `Buy` share format and availability checks. `Check` leaves balances, inventory and pending rewards unchanged and creates no transaction ID. `Buy` stages all debits and pending rewards atomically in one save transaction. On acceptance, Core updates the participating wallets before publishing balance notifications and attempting `Flush`. `IsSuccess` and `TransactionId` report acceptance in memory. Exceptions from subscribers, logging or `Flush` leave the purchase accepted. Retry the write with `Flush`. An outer `StageBatch` defers persistence until a flush outside the group. [Purchase flow](Domain/Purchase/PurchaseService.cs)
+
+Bind purchases, currency and inventory owners, and rewards to the same `ISaveService` instance. Custom owners participating in purchases identify it through `ISaveParticipant.Uses`. Keep price resolution and project calculations free of external effects. An isolated save transaction rolls back staged writes, while changes made by consumer code to unrelated objects, services or files are outside that boundary. [Ownership contract](Domain/Saves/Interfaces/ISaveParticipant.cs)
+
+Implement `Get<T>(string key, T defaultValue = default, bool includePreparedChanges = true)`. Reads use the prepared values by default. Pass `includePreparedChanges: false` to read the latest accepted value, including writes waiting for `Flush`. The currency controller uses this read when opening a wallet so its cache starts from an accepted balance. [Save reads](Domain/Saves/Interfaces/ISaveService.cs) · [Wallet loading](Domain/Currencies/CurrenciesController.cs)
+
+Implement `TryStage(Func<ISaveTransaction, bool>)` and expose `IsPreparingChanges` for both preparation and delivery. `SaveTransaction` can coordinate callbacks in a custom store. Supply an isolation function that runs the callback synchronously once, makes staged values visible to reads, and accepts its writes only on `true`. Preserve earlier pending values after a refusal or exception. Stage by unique key, update accepted in-memory state before notifying consumers, and copy mutable values before modification. Defer `Flush` during the transaction, reject deletes and nested transactions, and retain accepted writes for retry when persistence fails. [Save contract](Domain/Saves/Interfaces/ISaveService.cs) · [Transaction helper](Domain/Saves/Interfaces/SaveTransaction.cs)
+
+### Existing saves and JSON converters
+
+Wallets keep their `save.{id}` keys, and inventory and pending rewards keep `save.inventory`. The currency ID `inventory` is rejected before it can use that key. Existing wallet keys and supported v2 save data require no migration. Invalid saved currency amounts start at zero in memory and stay untouched on disk until a successful change is saved. [Currency storage](Domain/Currencies/CurrenciesController.cs)
+
+Keep the v2 `InventoryItem` converter registered if it reads your custom items or legacy discriminators. A converter that handles the base `InventoryItem` type takes precedence over the built-in reader, so it must handle the ordinary and choice pending reward formats present in the same inventory. Without that converter, `JsonSaveStore` reads the standard `core.pending-reward` entry directly. [JSON save store](Domain/Saves/JsonSaveStore.cs) · [Save round-trip tests](Tests/EditMode/CustomEconomyTests.cs)
+
+A custom `ResourceModel` converter can use a compact JSON format for ordinary rewards and for options inside a choice. The built-in pending reward reader selects `ChoiceReward` as the deserialization target when it sees an `Options` array, a nonblank string `Type`, an empty `Id`, and a numeric `Amount` of 1. A matching `ChoiceReward` converter can handle that shape. For a custom choice format without those markers, the reader selects `ResourceModel`. Your converter for that type must recognize the custom choice and return a `ChoiceReward`. You can also handle the entire pending entry in your `InventoryItem` converter. [Converter round-trip tests](Tests/EditMode/CustomEconomyTests.cs)
+
+Verify the current checkout with the [standalone integration project](Documentation~/Integration~/README.md) and reopen a copy of a v2 save using your production converters.
 
 ## Run package tests
 

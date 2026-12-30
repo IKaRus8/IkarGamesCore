@@ -2,22 +2,47 @@
     "name": "Core.Tests.EditMode",
     "rootNamespace": "Core.Tests.EditMode",
     "references": [
-        "Core.Domain",
         "Core",
+        "Core.Currencies",
+        "Core.Currencies.Unity",
+        "Core.Domain",
+        "Core.EffectSystem",
+        "Core.Events",
+        "Core.Initialization",
+        "Core.Inventory",
+        "Core.ModifierSystem",
+        "Core.Pools",
+        "Core.Purchase",
+        "Core.ResourceLoader",
+        "Core.Resources",
+        "Core.Rewards",
+        "Core.Saves.Api",
+        "Core.Saves.Json",
+        "Core.Saves.Unity",
+        "Core.ScreenManager",
+        "Core.UI",
+        "Core.Utilities",
         "FolderStructureGenerator",
         "UniRx",
         "UniTask",
         "Unity.Addressables",
-        "UnityEngine.UI",
-        "Unity.TextMeshPro",
         "Unity.ResourceManager",
-        "Zenject",
+        "Unity.TextMeshPro",
+        "UnityEditor.TestRunner",
         "UnityEngine.TestRunner",
-        "UnityEditor.TestRunner"
+        "UnityEngine.UI",
+        "Zenject"
     ],
-    "includePlatforms": ["Editor"],
+    "includePlatforms": [
+        "Editor"
+    ],
     "overrideReferences": true,
-    "precompiledReferences": ["Newtonsoft.Json.dll", "nunit.framework.dll"],
+    "precompiledReferences": [
+        "Newtonsoft.Json.dll",
+        "nunit.framework.dll"
+    ],
     "autoReferenced": false,
-    "defineConstraints": ["UNITY_INCLUDE_TESTS"]
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ]
 }
