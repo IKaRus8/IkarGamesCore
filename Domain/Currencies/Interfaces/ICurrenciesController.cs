@@ -1,27 +1,28 @@
 namespace Core.Currencies.Interfaces
 {
     /// <summary>
-    /// Дает доступ к балансам валют по id.
+    /// Даёт доступ к балансам валют по ID. Ключ <c>save.inventory</c> зарезервирован для инвентаря,
+    /// поэтому ID <c>inventory</c> вызывает <see cref="System.ArgumentException"/>.
     /// </summary>
     public interface ICurrenciesController
     {
         /// <summary>
-        /// Увеличивает баланс валюты.
+        /// Увеличивает баланс валюты по правилам <see cref="ICurrency.Add"/>.
         /// </summary>
         void AddCurrency(string id, float amount);
 
         /// <summary>
-        /// Уменьшает баланс валюты, не опуская его ниже нуля.
+        /// Уменьшает баланс валюты по правилам <see cref="ICurrency.Remove"/>.
         /// </summary>
         void RemoveCurrency(string id, float amount);
 
         /// <summary>
-        /// Проверяет, хватает ли валюты.
+        /// Проверяет возможность списания по правилам <see cref="ICurrency.IsEnough"/>.
         /// </summary>
         bool IsEnough(string id, float amount);
 
         /// <summary>
-        /// Возвращает модель валюты для чтения и подписки на баланс.
+        /// Возвращает модель валюты для чтения и изменения баланса и подписки на его изменения.
         /// </summary>
         ICurrency GetCurrency(string id);
     }

@@ -94,6 +94,107 @@ namespace Core.Tests.EditMode
             }
         }
 
+        [Test]
+        public void ReservedCurrencyIdLeavesInventoryRewardsAndBalancesIntactAcrossRestarts()
+        {
+            var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            var file = Path.Combine(directory, "save.json");
+            try
+            {
+                string claimId;
+                var saves = new JsonSaveStore(file, new CustomItemConverter());
+                using (var currencies = new CurrenciesController(saves))
+                {
+                    Assert.Throws<ArgumentException>(() => currencies.AddCurrency("inventory", 1f));
+                    Assert.That(saves.Exists("save.inventory"), Is.False);
+                    currencies.AddCurrency(WoodId, 8f);
+                    currencies.AddCurrency("Inventory", 5f);
+
+                    var inventory = new InventoryStore(saves);
+                    inventory.Set(new ToolItem(ToolId, 2));
+                    claimId = new PendingRewardService(inventory, saves).Add(Wood(3f), "purchase");
+                    saves.Flush();
+                }
+
+                var savedBeforeConflict = File.ReadAllText(file);
+                saves = new JsonSaveStore(file, new CustomItemConverter());
+                var loadedInventory = new InventoryStore(saves);
+                Assert.That(loadedInventory.Items.Count, Is.EqualTo(2));
+                using (var currencies = new CurrenciesController(saves))
+                    Assert.Throws<ArgumentException>(() => currencies.RemoveCurrency("inventory", 1f));
+
+                saves.Flush();
+                var savedAfterConflict = File.ReadAllText(file);
+                Assert.That(savedAfterConflict, Is.EqualTo(savedBeforeConflict));
+                Assert.That(JObject.Parse(savedAfterConflict)["values"]?["save.inventory"]?.Type,
+                    Is.EqualTo(JTokenType.Object));
+
+                saves = new JsonSaveStore(file, new CustomItemConverter());
+                var restoredInventory = new InventoryStore(saves);
+                Assert.That(restoredInventory.TryGet<ToolItem>(ToolId, out var item), Is.True);
+                Assert.That(item.Amount, Is.EqualTo(2));
+                var pending = new PendingRewardService(restoredInventory, saves);
+                Assert.That(pending.TryGet(claimId, out var reward), Is.True);
+                Assert.That((reward.Source, reward.Reward.Type, reward.Reward.Id, reward.Reward.Amount),
+                    Is.EqualTo(("purchase", WoodType, WoodId, 3f)));
+                using var restoredCurrencies = new CurrenciesController(saves);
+                Assert.That(restoredCurrencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(8f));
+                Assert.That(restoredCurrencies.GetCurrency("Inventory").ValueRx.Value, Is.EqualTo(5f));
+            }
+            finally
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+
+        [Test]
+        public void PurchaseRejectsAChargeThatCannotChangeTheWallet()
+        {
+            var saves = new MemorySaveService();
+            saves.Seed("save.wood", float.MaxValue);
+            using var currencies = new CurrenciesController(saves);
+            var inventory = new InventoryStore(saves);
+            var pending = new PendingRewardService(inventory, saves);
+            var wood = new WoodHandler(currencies);
+            var rewards = CreateRewards(wood, new ToolHandler(inventory), pending, saves);
+            var costs = new PurchaseCostHandlers(new[] { wood });
+            var purchases = new PurchaseService(costs, rewards, pending, saves);
+            var product = Offer(Wood(1f));
+
+            Assert.That(purchases.Check(product).Reason, Is.EqualTo(PurchaseResultReason.NotEnoughResources));
+            Assert.That(purchases.Buy(product).Reason, Is.EqualTo(PurchaseResultReason.NotEnoughResources));
+            Assert.That(currencies.GetCurrency(WoodId).ValueRx.Value, Is.EqualTo(float.MaxValue));
+            Assert.That(wood.PayCalls, Is.Zero);
+            Assert.That(pending.GetPendingRewards(), Is.Empty);
+            Assert.That(saves.Writes, Is.Empty);
+        }
+
+        [Test]
+        public void OverflowedCurrencyRewardStaysPendingAndCanBeClaimedOnceThereIsRoom()
+        {
+            var saves = new MemorySaveService();
+            saves.Seed("save.wood", float.MaxValue);
+            using var currencies = new CurrenciesController(saves);
+            var inventory = new InventoryStore(saves);
+            var pending = new PendingRewardService(inventory, saves);
+            var rewards = CreateRewards(new WoodHandler(currencies), new ToolHandler(inventory), pending, saves);
+            var claimId = pending.Add(Wood(float.MaxValue), "purchase");
+            var wood = currencies.GetCurrency(WoodId);
+            saves.Writes.Clear();
+
+            Assert.That(rewards.TryClaimReward(claimId), Is.False);
+            Assert.That(wood.ValueRx.Value, Is.EqualTo(float.MaxValue));
+            Assert.That(pending.TryGet(claimId, out _), Is.True);
+            Assert.That(saves.Writes, Is.Empty);
+
+            Assert.That(wood.TrySpend(float.MaxValue), Is.True);
+            Assert.That(rewards.TryClaimReward(claimId), Is.True);
+            Assert.That(rewards.TryClaimReward(claimId), Is.False);
+            Assert.That(wood.ValueRx.Value, Is.EqualTo(float.MaxValue));
+            Assert.That(pending.TryGet(claimId, out _), Is.False);
+        }
+
         [TestCase(0.5f)]
         [TestCase(4f)]
         public void InvalidSourceRowsOrTotalsRejectBeforeAnyBalanceChecks(float toolAmount)
@@ -387,8 +488,7 @@ namespace Core.Tests.EditMode
             public bool TryPay(IResourceModel cost)
             {
                 PayCalls++;
-                _currencies.RemoveCurrency(cost.Id, cost.Amount);
-                return true;
+                return _currencies.GetCurrency(cost.Id).TrySpend(cost.Amount);
             }
 
             public RewardAvailability CheckReward(IResourceModel reward, Func<string, bool> isAssigned = null)
@@ -403,8 +503,7 @@ namespace Core.Tests.EditMode
             public bool TryApplyReward(IResourceModel reward)
             {
                 BeforeApplyReward?.Invoke();
-                _currencies.AddCurrency(reward.Id, reward.Amount);
-                return true;
+                return _currencies.GetCurrency(reward.Id).TryAdd(reward.Amount);
             }
         }
 

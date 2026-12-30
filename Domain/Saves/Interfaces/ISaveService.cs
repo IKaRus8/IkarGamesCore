@@ -7,6 +7,8 @@ namespace Core.Saves.Interfaces
     /// </summary>
     public interface ISaveService
     {
+        internal const string InventoryKey = "save.inventory";
+
         /// <summary>
         /// Возвращает сохраненное значение или значение по умолчанию.
         /// </summary>

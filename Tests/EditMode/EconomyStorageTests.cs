@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -49,6 +50,33 @@ namespace Core.Tests.EditMode
 
             Assert.That(gold.ValueRx.Value, Is.EqualTo(1f));
             Assert.That(saves.Writes.Count, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void AllControllerEntryPointsRejectReservedCurrencyBeforeReadingOrWriting()
+        {
+            var saves = new MemorySaveService
+            {
+                OnRead = key => Assert.Fail($"Unexpected save read: '{key}'.")
+            };
+            using var currencies = new CurrenciesController(saves);
+            const string id = "inventory";
+            TestDelegate[] operations =
+            {
+                () => currencies.GetCurrency(id),
+                () => currencies.AddCurrency(id, 1f),
+                () => currencies.RemoveCurrency(id, 1f),
+                () => currencies.IsEnough(id, 1f)
+            };
+
+            foreach (var operation in operations)
+            {
+                var error = Assert.Throws<ArgumentException>(operation);
+                Assert.That(error.ParamName, Is.EqualTo("id"));
+                Assert.That(error.Message, Does.Contain($"'{id}'"));
+            }
+
+            Assert.That(saves.Writes, Is.Empty);
         }
 
         [Test]

@@ -9,7 +9,6 @@ namespace Core.Inventory
 {
     public class Inventory : IInventory
     {
-        private const string InventoryKey = "save.inventory";
         private readonly ISaveService _saveService;
 
         public IReadOnlyDictionary<string, InventoryItem> Items => LoadItems();
@@ -97,12 +96,12 @@ namespace Core.Inventory
 
         private Dictionary<string, InventoryItem> LoadItems()
         {
-            return _saveService.Get(InventoryKey, new Dictionary<string, InventoryItem>());
+            return _saveService.Get(ISaveService.InventoryKey, new Dictionary<string, InventoryItem>());
         }
 
         private void SaveItems(Dictionary<string, InventoryItem> items)
         {
-            _saveService.Set(InventoryKey, items);
+            _saveService.Set(ISaveService.InventoryKey, items);
         }
     }
 }

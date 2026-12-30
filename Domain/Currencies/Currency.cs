@@ -5,6 +5,7 @@ namespace Core.Currencies
 {
     public class Currency : ICurrency
     {
+        private const double FractionalAmountRelativeTolerance = 1e-5;
         private readonly Balance _balance;
 
         public string Id { get; }
@@ -13,14 +14,79 @@ namespace Core.Currencies
         public Currency(string id, float startValue = 0)
         {
             Id = id;
-            _balance = new Balance(startValue);
+            _balance = new Balance(IsValidAmount(startValue) ? startValue : 0f);
         }
 
-        public void Add(float amount) => _balance.Set(_balance.Value + amount);
+        public void Add(float amount) => TryAdd(amount);
 
-        public void Remove(float amount) => _balance.Set(Math.Max(0f, _balance.Value - amount));
+        public bool TryAdd(float amount)
+        {
+            if (!IsValidAmount(amount))
+                return false;
 
-        public bool IsEnough(float amount) => _balance.Value >= amount;
+            var current = _balance.Value;
+            var next = (float)(current + amount);
+            if (!HasAccurateSum(next, current, amount))
+                return false;
+
+            _balance.Set(next);
+            return true;
+        }
+
+        public void Remove(float amount)
+        {
+            if (!IsValidAmount(amount))
+                return;
+
+            var current = _balance.Value;
+            if (TryGetBalanceAfterSpend(current, Math.Min(amount, current), out var remaining))
+                _balance.Set(remaining);
+        }
+
+        public bool IsEnough(float amount) => TryGetBalanceAfterSpend(_balance.Value, amount, out _);
+
+        public bool TrySpend(float amount)
+        {
+            if (!TryGetBalanceAfterSpend(_balance.Value, amount, out var remaining))
+                return false;
+
+            _balance.Set(remaining);
+            return true;
+        }
+
+        private static bool TryGetBalanceAfterSpend(float current, float amount, out float remaining)
+        {
+            remaining = current;
+            if (!IsValidAmount(amount) || amount > current)
+                return false;
+
+            var next = (float)(current - amount);
+            if (!HasAccurateSum(current, next, amount))
+                return false;
+
+            remaining = next;
+            return true;
+        }
+
+        private static bool IsValidAmount(float amount) => float.IsFinite(amount) && amount >= 0f;
+
+        private static bool HasAccurateSum(float sum, float balance, float amount)
+        {
+            if (!float.IsFinite(sum))
+                return false;
+
+            var larger = Math.Max(balance, amount);
+            var smaller = Math.Min(balance, amount);
+            if (smaller > (double)float.MaxValue - larger)
+                return false;
+
+            // Вычитаем больший операнд первым, чтобы не потерять меньший из-за округления.
+            var error = Math.Abs((double)sum - larger - smaller);
+            if (amount == Math.Truncate(amount))
+                return error == 0d;
+
+            return error <= amount * FractionalAmountRelativeTolerance;
+        }
 
         internal IDisposable SubscribeToChanges(Action<float> onNext) => _balance.SubscribeToChanges(onNext);
 

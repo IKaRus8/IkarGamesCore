@@ -27,10 +27,13 @@ namespace Core.Currencies
 
         private ICurrency GetOrCreate(string id)
         {
+            var key = $"save.{id}";
+            if (string.Equals(key, ISaveService.InventoryKey, StringComparison.Ordinal))
+                throw new ArgumentException($"Currency ID '{id}' uses the reserved save key '{key}'.", nameof(id));
+
             if (_currencies.TryGetValue(id, out var currency))
                 return currency;
 
-            var key = $"save.{id}";
             var created = new Currency(id, _saveService.Get(key, 0f));
             _currencies[id] = created;
             if (!_disposed)

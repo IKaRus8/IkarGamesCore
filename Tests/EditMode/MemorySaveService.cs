@@ -11,15 +11,19 @@ namespace Core.Tests.EditMode
         private int _batchDepth;
 
         public List<(string Key, object Value)> Writes { get; } = new();
+        public Action<string> OnRead { get; set; }
         public Action<string> OnWrite { get; set; }
         public Action<int> BeforeFlush { get; set; }
         public int FlushCount { get; private set; }
 
         public void Seed<T>(string key, T value) => _saved[key] = value;
 
-        public T Get<T>(string key, T defaultValue = default) =>
-            _pending.TryGetValue(key, out var value) || _saved.TryGetValue(key, out value)
+        public T Get<T>(string key, T defaultValue = default)
+        {
+            OnRead?.Invoke(key);
+            return _pending.TryGetValue(key, out var value) || _saved.TryGetValue(key, out value)
                 ? (T)value : defaultValue;
+        }
 
         public void Set<T>(string key, T value)
         {
