@@ -4,7 +4,7 @@ title: Добавить два примера подключения и руко
 status: Review
 assignee: []
 created_date: '2026-12-30T14:07:00Z'
-updated_date: '2027-01-01T22:21:00Z'
+updated_date: '2027-01-01T22:25:00Z'
 labels: []
 dependencies:
   - IGC-1
@@ -13,6 +13,7 @@ dependencies:
 references:
   - README.md
   - CoreInstaller.cs
+  - https://github.com/IKaRus8/IkarGamesCore/pull/5
 documentation:
   - Documentation~/PLAN.md
 priority: medium
