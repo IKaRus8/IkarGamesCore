@@ -1,33 +1,23 @@
 ---
 id: IGC-8
 title: Перевести навигацию и блокировку ввода на UI Toolkit
-status: Review
+status: Done
 assignee: []
 created_date: '2026-12-30T14:07:00Z'
-updated_date: '2026-12-30T21:38:00Z'
+updated_date: '2027-01-01T14:28:00Z'
 labels: []
 dependencies:
   - IGC-6
   - IGC-7
 references:
-  - ScreenManager/ScreenManager.cs
-  - ScreenManager/ScreensContainer.cs
-documentation:
-  - Documentation~/PLAN.md
+  - https://github.com/IKaRus8/IkarGamesCore/pull/3
 priority: medium
 type: Feature
 ordinal: 8000
 ---
 
-## Description
+## Final Summary
 
-<!-- SECTION:DESCRIPTION:BEGIN -->
-C08 · P1. Сохранить IScreenManager, типизированные описания экранов, историю, очередь и Addressables. Убрать зависимость от Canvas, CanvasGroup, GraphicRaycaster и EventSystem. Владельцем порядка панелей, затемнения и ввода остаётся менеджер. При смене контейнера прерывать отложенные открытия и сбрасывать старую историю. ShowAsync возвращает представление. Менеджер закрывает его по ссылке. Для уведомления о закрытии использовать IEventBus, ID определения экрана и время жизни подписчика. Номера открытий не вводить.
-<!-- SECTION:DESCRIPTION:END -->
-
-## Acceptance Criteria
-<!-- AC:BEGIN -->
-- [x] #1 В сцене без UGUI открыть два окна и два попапа, вызвать Back и CloseAll. Для уже открытого или загружаемого ID второй экземпляр не создаётся. Подложка одна, порядок слоёв корректен, доступен только верхний слой. Блокировки сохраняются до освобождения.
-- [x] #2 Реальными действиями проверить клавиатуру, фокус, удержание и захват указателя, отсутствие сквозного клика до и после раскладки.
-- [x] #3 При отмене, смене контейнера во время загрузки и неверном префабе освобождаются панели и загрузки. После закрытия тот же ID можно открыть заново. Команда Close со старым представлением не закрывает новое. Уведомление ScreenClosed доставляется один раз через IEventBus.
-<!-- AC:END -->
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Навигация и блокировки ввода переведены на UI Toolkit. Менеджер исключает повторное открытие занятого ID и закрывает окно по ссылке на представление. [PR #3](https://github.com/IKaRus8/IkarGamesCore/pull/3)
+<!-- SECTION:FINAL_SUMMARY:END -->
