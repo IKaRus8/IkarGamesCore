@@ -149,8 +149,47 @@ if ($missingPaths.Count -gt 0 -or $unexpectedPaths.Count -gt 0) {
     throw "Core package assembly definitions: missing [$($missingPaths -join ', ')]; unexpected [$($unexpectedPaths -join ', ')]."
 }
 
+$currentProfile = $assemblyPaths -ccontains 'Utilities/Core.Utilities.asmdef'
+if ($currentProfile) {
+    foreach ($required in 'com.cysharp.unitask', 'com.unity.addressables',
+        'com.unity.modules.uielements', 'com.unity.nuget.newtonsoft-json') {
+        if (!$packageManifest.dependencies.Contains($required)) {
+            throw "Core must keep its direct dependency on $required."
+        }
+    }
+
+    foreach ($removed in 'com.neuecc.unirx', 'com.unity.ugui', 'com.unity.textmeshpro',
+        'com.demigiant.dotween', 'com.unity.modules.audio', 'com.unity.modules.physics2d',
+        'com.unity.modules.unitywebrequestwww') {
+        if ($manifest.dependencies.Contains($removed) -or $packageManifest.dependencies.Contains($removed) -or
+            $locked.Contains($removed) -or $registered.ContainsKey($removed)) {
+            throw "The clean project includes removed dependency $removed."
+        }
+    }
+
+    if ($manifest.scopedRegistries.scopes -ccontains 'com.neuecc.unirx') {
+        throw 'The clean project must omit the archived UniRx registry scope.'
+    }
+
+    $dotweenDll = Get-ChildItem -LiteralPath (Join-Path $ProjectPath 'Assets') -Filter 'DOTween.dll' -File -Recurse -Force |
+        Select-Object -First 1
+    if ($dotweenDll) {
+        throw "The clean project includes the removed DOTween plug-in at $($dotweenDll.FullName)."
+    }
+}
+
 foreach ($target in 'editor', 'player') {
     $assemblyGraph = Import-Csv -LiteralPath (Join-Path $ProjectPath "Artifacts/$target-assemblies.tsv") -Delimiter ([char]9)
+    if ($currentProfile) {
+        $removedAssemblies = '^(UniRx|UnityEngine\.UI|Unity\.TextMeshPro|DOTween)(\.|$)'
+        foreach ($assembly in $assemblyGraph) {
+            $references = @($assembly.name) + ($assembly.assemblyReferences -split ',') + ($assembly.compiledReferences -split ',')
+            $unexpected = @($references | Where-Object { $_ -cmatch $removedAssemblies } | Select-Object -Unique)
+            if ($unexpected.Count -ne 0) {
+                throw "The clean $target graph includes removed dependencies in $($assembly.name): $($unexpected -join ', ')."
+            }
+        }
+    }
     $expectedPaths = @($assemblyPaths | Where-Object {
         ($_ -cne $testAssemblyPath -or ($target -eq 'editor' -and $withTestables)) -and
         ($_ -cne $editorAssemblyPath -or $target -eq 'editor')

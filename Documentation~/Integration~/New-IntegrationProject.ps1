@@ -76,10 +76,11 @@ $manifest = [ordered]@{
     scopedRegistries = @([ordered]@{
         name = 'OpenUPM'
         url = 'https://package.openupm.com'
-        scopes = @('com.cysharp.unitask', 'com.neuecc.unirx')
+        scopes = @('com.cysharp.unitask')
     })
 }
 if ($DOTweenPath) {
+    $manifest.scopedRegistries[0].scopes += 'com.neuecc.unirx'
     $manifest.dependencies['com.unity.modules.audio'] = '1.0.0'
 }
 if ($WithTestables) {

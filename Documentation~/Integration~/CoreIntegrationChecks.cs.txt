@@ -174,14 +174,12 @@ public static class CoreIntegrationChecks
             Require(forbidden.Length == 0, $"{name} has forbidden {target} dependencies: {forbidden}.");
         }
 
-        bool modular = expectedPaths.ContainsKey("Core.Utilities");
-        if (modular || Directory.Exists(Path.GetDirectoryName(DOTweenPath)))
+        if (assemblyPaths.Length == V2AssemblyPaths.Length)
         {
-            string owner = modular ? "Core.Utilities" : "Core";
             string dotween = Path.GetFullPath(DOTweenPath);
-            Require(byName[owner].compiledAssemblyReferences.Any(reference =>
+            Require(byName["Core"].compiledAssemblyReferences.Any(reference =>
                     string.Equals(Path.GetFullPath(reference), dotween, StringComparison.OrdinalIgnoreCase)),
-                $"{owner} must reference {DOTweenPath} for {target}.");
+                $"Core must reference {DOTweenPath} for {target}.");
             Require(byName.ContainsKey("DOTween.Modules"), $"DOTween.Modules must compile for {target}.");
         }
     }

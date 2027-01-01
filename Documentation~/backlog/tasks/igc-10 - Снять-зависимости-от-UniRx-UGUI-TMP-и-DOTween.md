@@ -1,10 +1,10 @@
 ---
 id: IGC-10
 title: Снять зависимости от UniRx, UGUI, TMP и DOTween
-status: Backlog
+status: Review
 assignee: []
 created_date: '2026-12-30T14:07:00Z'
-updated_date: '2026-12-30T20:30:00Z'
+updated_date: '2027-01-01T15:26:00Z'
 labels: []
 dependencies:
   - IGC-8
@@ -12,7 +12,8 @@ dependencies:
 references:
   - package.json
   - Core.asmdef
-  - Utilities/Extensions/TweenExtensions.cs
+  - Utilities/Core.Utilities.asmdef
+  - Documentation~/Integration~/Test-Integration.ps1
 documentation:
   - Documentation~/PLAN.md
 priority: medium
@@ -28,7 +29,7 @@ C10 · P1. Удалить прямые зависимости com.neuecc.unirx �
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 В минимальном проекте без UGUI, TMP, UniRx и DOTween пакет импортируется, тесты компилируются, Player собирается. Проверены asmdef интеграций UniTask и конфигурация Zenject.
-- [ ] #2 Проверен результат без Physics2D и UnityWebRequestWWW. Снять прямые зависимости, если они больше не нужны, иначе указать конкретного оставшегося потребителя.
-- [ ] #3 Сохранены UIElements, UniTask, Addressables, Newtonsoft.Json и Zenject. Нет подмен или правок сторонних библиотек, граф сверяется по разрешённым версиям.
+- [x] #1 В минимальном проекте без UGUI, TMP, UniRx и DOTween пакет импортируется, тесты компилируются, Player собирается. Проверены asmdef интеграций UniTask и конфигурация Zenject.
+- [x] #2 Проверен результат без Physics2D и UnityWebRequestWWW. Снять прямые зависимости, если они больше не нужны, иначе указать конкретного оставшегося потребителя.
+- [x] #3 Сохранены UIElements, UniTask, Addressables, Newtonsoft.Json и Zenject. Нет подмен или правок сторонних библиотек, граф сверяется по разрешённым версиям.
 <!-- AC:END -->

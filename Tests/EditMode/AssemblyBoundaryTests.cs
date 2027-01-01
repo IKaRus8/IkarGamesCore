@@ -95,6 +95,26 @@ namespace Core.Tests.EditMode
             }
         }
 
+        [Test]
+        public void UnityModulesCompileWithoutRemovedDependencies()
+        {
+            var assemblies = UnityModules.Select(module => module.Api.Assembly)
+                .Append(typeof(AssemblyBoundaryTests).Assembly);
+            foreach (var assembly in assemblies)
+            {
+                var removedReferences = assembly.GetReferencedAssemblies()
+                    .Select(reference => reference.Name)
+                    .Where(name => name is "UniRx" or "UnityEngine.UI" or "Unity.TextMeshPro" or
+                        "UnityEngine.Physics2DModule" or "UnityEngine.UnityWebRequestWWWModule" or
+                        "DOTween" or "DOTween.Modules");
+                Assert.That(removedReferences, Is.Empty, assembly.GetName().Name);
+            }
+
+            var utilitiesReferences = typeof(AsyncLazyLoader<>).Assembly.GetReferencedAssemblies()
+                .Select(reference => reference.Name);
+            Assert.That(utilitiesReferences, Does.Contain("UniTask"));
+        }
+
         private static bool IsStandardLibrary(string name) =>
             name is "mscorlib" or "netstandard" or "System" || name.StartsWith("System.", StringComparison.Ordinal);
     }

@@ -4,9 +4,9 @@
 
 ## Чистый проект на Unity 6000.7.1f1
 
-Запускайте PowerShell 7 или новее из корня IkarGamesCore. Укажите местоположение Unity и по одной копии плагинов. В Unity должен быть доступен целевой модуль сборки Windows Standalone. Передавайте каталоги, в которых сохранена структура импортированных плагинов. Для Zenject нужна сборка `Zenject`. В [руководстве пакета](../../README.md#dependencies) указана версия 9.1.0, в прежнем Consumer использовалась копия Extenject с версией 9.2.0 в `Source/package.json`. Для DOTween возьмите заявленную в руководстве версию 1.2.765 с `DOTween.dll` и каталогом `Modules`, содержащим `DOTween.Modules.asmdef` и Audio.
+Запускайте PowerShell 7 или новее из корня IkarGamesCore. Укажите Unity с модулем сборки Windows Standalone и каталог с одной готовой копией Extenject 9.2.0. Сохраните структуру дистрибутива с `Zenject.asmdef` и `Zenject-usage.dll`. Используйте конфигурацию без `ZEN_SIGNALS_ADD_UNIRX`. [Зависимости пакета](../../README.md#dependencies)
 
-[Генератор](New-IntegrationProject.ps1) создаёт два независимых проекта вне импортируемых ассетов Core. По умолчанию он подключает текущий checkout по `file:`. Для другого локального пакета укажите `$core = @{ CorePath = 'D:\Work\CoreCandidate' }`. Для воспроизведения опубликованной базы v2 укажите `$core = @{ CoreGitRevision = '735ad18655499e67014bf8aa2067f405855ab6f5' }`. Код передаёт выбранный параметр обоим проектам. Для Git-варианта нужен Git в `PATH` и доступ к репозиторию пакета. Unity разрешает зависимости через OpenUPM и реестр Unity.
+[Генератор](New-IntegrationProject.ps1) создаёт два независимых проекта вне импортируемых ассетов Core. По умолчанию он подключает текущий checkout по `file:`. Для другого локального пакета задайте `$core = @{ CorePath = 'D:\Work\CoreCandidate' }`. Для опубликованного кандидата задайте `$core = @{ CoreGitRevision = '<полный SHA кандидата>' }` и подставьте полный SHA коммита. Для Git-варианта нужен Git в `PATH` и доступ к репозиторию пакета. OpenUPM разрешает `com.cysharp.unitask`, остальные UPM-зависимости приходят из реестра Unity. Для исторического запуска есть [отдельный профиль v2](#граф-установки-v2).
 
 Пример запуска из Codex на Windows использует пользовательскую обёртку. Запустите PowerShell с загруженным профилем и доступом к списку процессов Windows и их командным строкам. Выберите редактор версии проекта. Для каждого запуска редактора получите отдельный допуск через `run`. Передавайте один и тот же абсолютный путь в `--project` и `-projectPath`. Если запуск ждёт допуска, проверяйте его через `& "$HOME/.codex/tools/unity-editor-gate/unity-editor-gate.ps1" status`.
 
@@ -15,10 +15,7 @@
 ```powershell
 $ErrorActionPreference = 'Stop'
 $unity = 'C:\Program Files\Unity\Hub\Editor\6000.7.1f1\Editor\Unity.exe'
-$plugins = @{
-    ZenjectPath = 'D:\UnityPlugins\Zenject'
-    DOTweenPath = 'D:\UnityPlugins\DOTween'
-}
+$plugins = @{ ZenjectPath = 'D:\UnityPlugins\Zenject' }
 $integration = '.\Documentation~\Integration~'
 $newProject = Join-Path $integration 'New-IntegrationProject.ps1'
 $verify = Join-Path $integration 'Test-Integration.ps1'
@@ -58,17 +55,13 @@ if ($LASTEXITCODE -ne 0) { throw "Ошибка сборки Player: $player" }
 
 Сохраните `editmode.xml` и `editmode.log`. Режим `-TestResults` сравнивает регистрозависимые полные имена в XML, включая параметры `[TestCase]`. Все ожидаемые случаи должны завершиться со статусом `Passed`. Пропущенные, лишние и повторные имена приводят к ошибке.
 
-- Для текущего checkout оставьте `$core = @{}` и `$caseOptions = @{}`. По умолчанию скрипт сверяет 164 случая из [текущего списка Edit Mode](current-editmode.txt).
-- Для опубликованного `v2.0.0` задайте `CoreGitRevision` с SHA из инструкции выше и `$caseOptions = @{ ExpectedCases = (Join-Path $integration 'v2-expected-editmode.txt') }`. [Архивный список v2](v2-expected-editmode.txt) содержит 85 случаев.
+- Для текущего checkout оставьте `$core = @{}` и `$caseOptions = @{}`. По умолчанию скрипт сверяет 165 случаев из [текущего списка Edit Mode](current-editmode.txt).
 
-Для повторной проверки готового XML выберите команду по ревизии отчёта.
+Для повторной проверки готового XML текущего checkout используйте ту же команду сверки.
 
 ```powershell
 # Текущий checkout, полный список Edit Mode
 & $verify -TestResults "$withTests\editmode.xml"
-
-# Опубликованный v2.0.0, 85 архивных случаев
-& $verify -TestResults "$withTests\editmode.xml" -ExpectedCases (Join-Path $integration 'v2-expected-editmode.txt')
 ```
 
 Для другого кандидата, в том числе подключённого через `-CorePath`, укажите его полный список в `$caseOptions = @{ ExpectedCases = 'D:\Work\CoreCandidate\expected-editmode.txt' }` или передайте путь напрямую в `-ExpectedCases`. Явно переданный файл целиком заменяет список по умолчанию. Укажите по одному полному имени NUnit на строку. Для сопоставления сценариев используйте [матрицу исходного покрытия](#исходное-покрытие-edit-mode).
@@ -77,7 +70,7 @@ if ($LASTEXITCODE -ne 0) { throw "Ошибка сборки Player: $player" }
 
 ### Повтор трёх проверок навигации с графикой
 
-Эти три случая входят в основной набор из 164. Для отдельной проверки отрисовки повторите их в `-batchmode` с графикой.
+Эти три случая входят в основной набор из 165 случаев. Для отдельной проверки отрисовки повторите их в `-batchmode` с графикой.
 
 ```powershell
 $project = $withTests
@@ -99,7 +92,7 @@ if ($LASTEXITCODE -ne 0) { throw "Ошибка Edit Mode навигации в $
 
 ## Проверка импортированного примера покупки
 
-Откройте тестовый проект `$withTests` из инструкции выше тем же редактором.
+Откройте тестовый проект `$withTests` с текущим пакетом из инструкции выше тем же редактором.
 
 ```powershell
 & "$HOME/.codex/tools/unity-editor-gate/unity-editor-gate.ps1" run --project $withTests '--' $unity -projectPath $withTests
@@ -129,6 +122,19 @@ if ($LASTEXITCODE -ne 0) { throw "Ошибка Edit Mode примера в $proj
 
 ## Граф установки v2
 
+Для воспроизведения опубликованного `v2.0.0` используйте его [архивный README](https://github.com/IKaRus8/IkarGamesCore/blob/v2.0.0/README.md) и замените параметры `$core`, `$plugins` и `$caseOptions` в основном примере до создания новых проектов. Только для этой ревизии передайте `-DOTweenPath` с DOTween 1.2.765, включая `DOTween.dll`, `DOTween.Modules.asmdef` и модуль Audio. Генератор добавит аудиомодуль и scope UniRx для этого профиля. Повтор навигации с графикой и импорт примера покупки относятся к текущему пакету.
+
+```powershell
+$core = @{ CoreGitRevision = '735ad18655499e67014bf8aa2067f405855ab6f5' }
+$plugins = @{
+    ZenjectPath = 'D:\UnityPlugins\Zenject'
+    DOTweenPath = 'D:\UnityPlugins\DOTween'
+}
+$caseOptions = @{ ExpectedCases = (Join-Path $integration 'v2-expected-editmode.txt') }
+```
+
+Для повторной сверки готового XML v2 выполните `& $verify -TestResults "$withTests\editmode.xml" @caseOptions`. [Список v2 из 85 случаев](v2-expected-editmode.txt)
+
 Пять определений опубликованного v2 соответствуют сборкам `Core` и `Core.Domain`, двум сборкам генератора папок и `Core.Tests.EditMode`. Тестовая сборка доступна в Editor при `testables`.
 
 В манифесте потребителя напрямую указаны `com.ikargames.core` и `com.unity.modules.audio` 1.0.0. Режим `-WithTestables` добавляет `com.unity.test-framework` 1.9.0 и `com.ikargames.core` в `testables`. Zenject и DOTween лежат в `Assets/Plugins` потребителя и проверяются отдельно от UPM. В профиле Player проверьте отсутствие прямой записи Test Framework и `testables` в манифесте. Test Framework может оставаться в lock-файле как транзитивная зависимость Addressables.
@@ -152,7 +158,15 @@ if ($LASTEXITCODE -ne 0) { throw "Ошибка Edit Mode примера в $proj
 
 ## Проверка сокращённых зависимостей C10
 
-В C10 повторите проверки на кандидате без UniRx, UGUI/TMP и DOTween. Проверьте отдельно `physics2d` и `unitywebrequestwww`, включая оставшиеся пути к ним в lock и потребителей их API. Для UniTask 2.5.11 проверьте импорт `UniTask.TextMeshPro` и `UniTask.DOTween` без соответствующих пакетов и плагинов, для Zenject проверьте конфигурацию без UniRx. `uielements` и его зависимости остаются в графе. Для локального кандидата передайте `-CorePath` и опустите `-DOTweenPath`. Тогда генератор пропустит копирование DOTween и прямую запись модуля Audio.
+В обоих чистых проектах сверяйте `Packages/manifest.json`, `Packages/packages-lock.json`, регистрацию пакетов и графы сборок Editor и Player. В ожидаемом графе сохраняются UniTask 2.5.11, Addressables 4.2.0, Newtonsoft.Json 3.2.2, встроенный модуль `uielements` и его зависимости. Extenject поставляется отдельной готовой копией в проекте потребителя.
+
+Проверьте отсутствие UGUI, TMP, UniRx и модулей `audio`, `physics2d`, `unitywebrequestwww` в разрешённых зависимостях, а также DOTween в импортируемых плагинах. Сверьте условия сборки `UniTask.TextMeshPro` и `UniTask.DOTween` в UniTask 2.5.11 и конфигурацию Extenject без UniRx. Сторонние пакеты и плагины должны использоваться без правок.
+
+На Unity 6000.7.1f1 оба чистых профиля разрешили по 20 пакетов, включая Core. В тестовом манифесте два корня, Core и Test Framework. В манифесте Player корень один, Core, а Test Framework 1.9.0 разрешился транзитивно через Addressables и Scriptable Build Pipeline. Прямые зависимости Core разрешились в UniTask 2.5.11, Addressables 4.2.0, Newtonsoft.Json 3.2.2 и `uielements` 1.0.0. Модуль `ui` приходит через `uielements`, а `unitywebrequest` через Addressables.
+
+`VerifyImport` прошёл в обоих профилях, валидатор сопоставил 22 asmdef пакета. В профиле без `testables` сборка `Core.Tests.EditMode` отсутствует. В графах Editor и Player сборки `UniTask.TextMeshPro` и `UniTask.DOTween` ссылаются только на `UniTask`. Флаги `UNITASK_TEXTMESHPRO_SUPPORT` и `UNITASK_DOTWEEN_SUPPORT` не заданы. В Extenject 9.2.0 отсутствует `ZEN_SIGNALS_ADD_UNIRX`.
+
+Модули Physics 2D, Physics Core 2D, UnityWebRequestWWW, Audio и UnityWebRequestAudio отсутствуют в lock-файлах и графе компиляции Player. В штатном дистрибутиве Mono Win64 соответствующие DLL движка присутствуют, а у сборок Core, UniTask, Zenject, Addressables и ResourceManager нет AssemblyRef и TypeRef на эти модули. Ссылки внутри движка сохраняются, например `UnityEngine.dll` переадресует типы, а `TilemapModule` ссылается на `Collider2D`.
 
 ## Исходное покрытие Edit Mode
 
