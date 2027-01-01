@@ -47,15 +47,15 @@ Define resource types as string constants in the consuming project. `IResourceMo
 
 `PendingRewardService` takes `IInventory` and `ISaveService` and keeps pending rewards in `save.inventory`. The entry has the reserved type `core.pending-reward`, while its `Reward` retains the consumer's resource type. Direct calls to `Add` reject blank resource types in the reward or its options. If your project stores numeric type discriminators, keep the mapping to string constants in your serialization code. Remove any `IPendingRewardImporter` implementation and binding when upgrading from v1. [Resource contract](Domain/Resources/Interfaces/IResourceModel.cs) · [Cost handlers](Domain/Purchase/PurchaseCostHandlers.cs) · [Reward service](Domain/Rewards/RewardService.cs) · [Pending rewards](Domain/Rewards/PendingRewardService.cs)
 
-## Example
+## v2.0.0 example
 
 The v2.0.0 Edit Mode example wires custom currency and inventory handlers into purchases and rewards and checks balances, items, and pending rewards after reopening the save file. Use `PurchaseCostHandlers.CheckFormat` to validate price rows and grouped totals during catalog loading. `IPurchaseService.Check` also checks whether the player can pay. [v2.0.0 economy tests](https://github.com/IKaRus8/IkarGamesCore/blob/v2.0.0/Tests/EditMode/CustomEconomyTests.cs)
 
-`BuyButton.Initialize` accepts an optional function that maps resource IDs to TMP sprite names. The button uses the resource ID as the default sprite name.
+[Published v2.0.0 purchase button](https://github.com/IKaRus8/IkarGamesCore/blob/735ad18655499e67014bf8aa2067f405855ab6f5/UI/BuyButton.cs)
 
 ## Upgrade from v2 to v3
 
-The API and assembly layout below describe the current checkout on the way to `3.0.0`. Use the published `v2.0.0` pin above for projects that still use the v2 API.
+The API and assembly layout below describe the current checkout on the way to `3.0.0`. Use the published `v2.0.0` pin above for projects that still use the v2 API. WordArena stays on that pin until its [WA-146 migration](Documentation~/PLAN.md#сопровождение-wordarena-при-обновлении-core).
 
 ### Assembly references
 
@@ -70,11 +70,11 @@ Keep `Core` if you use the shared Unity installer. Add direct assembly reference
 | [Core.Saves.Api](Domain/Saves/Interfaces/Core.Saves.Api.asmdef) | [Core.Saves.Unity](Saves/Core.Saves.Unity.asmdef) |
 | [Core.Saves.Json](Domain/Saves/Core.Saves.Json.asmdef) | [Core.Initialization](Initialization/Core.Initialization.asmdef) |
 | [Core.Rewards](Domain/Rewards/Core.Rewards.asmdef) | [Core.ScreenManager](ScreenManager/Core.ScreenManager.asmdef) |
-| [Core.Purchase](Domain/Purchase/Core.Purchase.asmdef) | [Core.UI](UI/Core.UI.asmdef) |
-| [Core.EffectSystem](Domain/EffectSystem/Core.EffectSystem.asmdef) | [Core.Pools](Pools/Core.Pools.asmdef) |
-| [Core.ModifierSystem](Domain/ModifierSystem/Core.ModifierSystem.asmdef) | [Core.Utilities](Utilities/Core.Utilities.asmdef) |
+| [Core.Purchase](Domain/Purchase/Core.Purchase.asmdef) | [Core.Pools](Pools/Core.Pools.asmdef) |
+| [Core.EffectSystem](Domain/EffectSystem/Core.EffectSystem.asmdef) | [Core.Utilities](Utilities/Core.Utilities.asmdef) |
+| [Core.ModifierSystem](Domain/ModifierSystem/Core.ModifierSystem.asmdef) | |
 
-For Unity consumers, `Core.ScreenManager` references `Unity.Addressables` directly, and `Core.UI` uses the precompiled `Zenject-usage.dll` for its injection attributes. Install Zenject for modules that use its runtime assembly.
+Install Zenject for modules that use its runtime assembly. The current checkout has 22 package assembly definitions. The two purchase sample assemblies become available after sample import.
 
 The separate tool and test assemblies are [FolderStructureGenerator](FolderStructureGenerator/FolderStructureGenerator.asmdef), [FolderStructureGenerator.Editor](FolderStructureGenerator/Editor/FolderStructureGenerator.Editor.asmdef), and [Core.Tests.EditMode](Tests/EditMode/Core.Tests.EditMode.asmdef).
 
@@ -143,6 +143,30 @@ Publish, subscribe, and dispose the bus on the same thread. The bus delivers fut
 Wallets stage their save value and update their balance before publishing. Purchases accept their staged changes before notification, and their results remain accepted if a subscriber fails. Progress and balances emit only actual changes. For a new initializer, the initial zero comes from `Progress`, followed by a notification for one when there are no steps. A three-step attempt reports one third, two thirds, and one after the initial zero. Replace the old observation APIs at their call sites. The change requires no event-data migration.
 
 [ProjectInitializer](Initialization/ProjectInitializer.cs) starts steps, updates `Progress`, and publishes `InitializationProgressChanged` on the Unity main thread, even when a step completes on a worker thread. Once a new attempt starts, late completions from the previous attempt cannot change `Progress` or publish further progress messages. If an earlier message is already being delivered when a subscriber starts a new attempt, subscribers can ignore it by checking the current `AttemptId`, as shown above. How a retry handles steps still running from the previous attempt is tracked under [C16](Documentation~/PLAN.md#p2--доработка-контрактов-и-удобства).
+
+### UI Toolkit navigation
+
+`CoreInstaller` in Zenject’s `ProjectContext` includes `ScreenManagerInstaller`. For a project that composes Core module by module, install `ScreenManagerInstaller` there once alongside `ResourceLoaderInstaller` and the shared `EventBusInstaller`. Inject `IScreenManager` into consumers. [CoreInstaller](CoreInstaller.cs) · [ScreenManagerInstaller](ScreenManager/ScreenManagerInstaller.cs) · [ResourceLoaderInstaller](ResourceLoader/ResourceLoaderInstaller.cs)
+
+1. Add an enabled `ScreensContainer` to a scene with a Zenject `SceneContext` that injects it. It registers on injection or enable and unregisters on disable. Assign a `PanelSettings` asset for the backdrop and input barrier. Use a parent that is active in the scene hierarchy for the screen instances and service panels. Keep it outside any `UIDocument` hierarchy. When no parent is assigned, the component uses its own transform. Set scene panels below the container’s sorting order. [ScreensContainer](ScreenManager/ScreensContainer.cs)
+2. Mark each screen prefab as Addressable. Put a component implementing the view contract `T : IBaseScreen` on its root. Assign `PanelSettings` to each independent `UIDocument` in the prefab and keep at least one independent document active and enabled on instantiation. The manager creates runtime panel settings for each screen and controls their order. [ScreenEntry](ScreenManager/ScreenEntry.cs)
+3. Register each scene UI root that needs to participate in input blocking with `RegisterSceneInputRoot(root)`. Use one owner per root, dispose its registration when the view is disabled or the root is replaced, and register the current root when it returns. The manager handles roots belonging to its screen prefabs. [Input handling](ScreenManager/ScreenInput.cs)
+
+For a scene root that moves between registered panels, dispose its previous registration before moving the live `VisualElement`. Register the root in its new panel after the move. A newly attached screen `UIDocument` immediately inherits its panel’s visibility and input state. If that panel is behind a popup, the blur filter reaches the new document on the next UI Toolkit update. [Input handling](ScreenManager/ScreenInput.cs)
+
+On the Unity main thread, open a window or popup with `ShowAsync(new ScreenDefinition<T>(address, kind, id), token)`. The ID defaults to the address and identifies one screen across pending loads, the queue, history and closing. A duplicate request returns `default`. `EnqueueAsync(definition, token)` returns the opened view after earlier requests and an empty history allow the show. Resetting the history or changing the container during an opening or while a request waits returns `default`. Caller cancellation propagates through the token.
+
+Have the presenter call `Close(view)` with the returned view. `Back()` closes the top entry. Read `GetSnapshot()` to see `IsVisible` and `AcceptsInput` for each entry. `IPopupBackdropState.IsActive` exposes the backdrop state. The top entry accepts input when there is no active `AcquireInputBlock()` lease. Dispose each lease when its owner finishes. Leases survive `CloseAll()`. The scene roots registered with the manager are blocked while a screen is open or an input lease is active. [Navigation API](ScreenManager/Interfaces/IScreenManager.cs) · [Backdrop state](ScreenManager/Interfaces/IPopupBackdropState.cs)
+
+Subscribe to `ScreenClosed` on the shared `IEventBus` with the subscriber’s `ILifetime`. Match `Id` to the screen definition and use `Kind` for window or popup context. The manager publishes after updating history and panels. [ScreenClosed](ScreenManager/ScreenClosed.cs) · [Subscriber lifetime](#shared-events-and-subscriber-lifetime)
+
+In Play Mode, load two windows and two popups from Addressables and verify that closing releases their loads. Try the same ID during loading and while open, then reopen it after closing. [C08 integration checks](Documentation~/Integration~/README.md#проверки-c06c10)
+
+### UI Toolkit purchase sample
+
+Import **UI Toolkit Purchase** from IkarGames Core’s **Samples** tab in Package Manager for the current checkout. The sample binds a native UI Toolkit `Button` to a purchase command carrying the product ID at the time of the click. Create the binding on the Unity main thread, supply your product lookup and cancellable confirmation, and display the complete `PurchaseResult` including `Reason` and `TransactionId`. Call `Bind(productId)` when showing the offer and after the button reattaches, `Unbind()` when hiding the offer, and `Dispose()` when destroying the binding. Detaching the button also cancels its binding. [Purchase sample](Samples~/ShopPurchase/ShopPurchaseExample.cs) · [PurchaseResult](Domain/Purchase/PurchaseResult.cs) · [Imported sample checks](Documentation~/Integration~/README.md#проверка-импортированного-примера-покупки)
+
+Use native UI Toolkit controls in screen code and keep price display, localization, and icons with the consumer. The sample covers the purchase button. Package dependency removal is tracked in C10, and the economy and navigation examples are tracked in C11. [Roadmap](Documentation~/PLAN.md)
 
 ### Currency operations
 
@@ -241,7 +265,7 @@ Add `"com.unity.test-framework": "1.9.0"` under `dependencies` and add `"com.ika
 
 After Unity resolves and imports the package, initialize Addressables if this is a new project with no settings. Open **Window → Asset Management → Addressables → Groups** and select **Create Addressables Settings**. The default settings are sufficient for the package tests. For automated setup, create them before the test run with `AddressableAssetSettingsDefaultObject.GetSettings(true)`.
 
-Open **Window → General → Test Runner**, select **EditMode**, and run `Core.Tests.EditMode`. [Unity project manifest](https://docs.unity3d.com/6000.0/Documentation/Manual/upm-manifestPrj.html)
+Open **Window → General → Test Runner**, select **EditMode**, and run `Core.Tests.EditMode`. The current checkout has 164 package cases. Run the imported purchase sample separately using the [sample checks](Documentation~/Integration~/README.md#проверка-импортированного-примера-покупки). [Unity project manifest](https://docs.unity3d.com/6000.0/Documentation/Manual/upm-manifestPrj.html)
 
 ## Update or roll back
 

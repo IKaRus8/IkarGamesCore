@@ -20,16 +20,13 @@
         "Core.Saves.Json",
         "Core.Saves.Unity",
         "Core.ScreenManager",
-        "Core.UI",
         "Core.Utilities",
         "FolderStructureGenerator",
         "UniTask",
         "Unity.Addressables",
         "Unity.ResourceManager",
-        "Unity.TextMeshPro",
         "UnityEditor.TestRunner",
         "UnityEngine.TestRunner",
-        "UnityEngine.UI",
         "Zenject"
     ],
     "includePlatforms": [

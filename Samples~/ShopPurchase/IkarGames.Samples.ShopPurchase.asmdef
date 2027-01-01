@@ -1,0 +1,10 @@
+{
+    "name": "IkarGames.Samples.ShopPurchase",
+    "rootNamespace": "IkarGames.Samples.ShopPurchase",
+    "references": [
+        "Core.Purchase",
+        "UniTask"
+    ],
+    "overrideReferences": true,
+    "precompiledReferences": []
+}

@@ -46,7 +46,6 @@ public static class CoreIntegrationChecks
         "ResourceLoader/Core.ResourceLoader.asmdef",
         "Saves/Core.Saves.Unity.asmdef",
         "ScreenManager/Core.ScreenManager.asmdef",
-        "UI/Core.UI.asmdef",
         "Utilities/Core.Utilities.asmdef"
     };
 
@@ -119,6 +118,7 @@ public static class CoreIntegrationChecks
     {
         var actualPaths = Directory.EnumerateFiles(packagePath, "*.asmdef", SearchOption.AllDirectories)
             .Select(path => Path.GetRelativePath(packagePath, path).Replace('\\', '/'))
+            .Where(path => !path.Contains("~/", StringComparison.Ordinal))
             .ToHashSet(StringComparer.Ordinal);
         bool modular = actualPaths.Except(V2AssemblyPaths).Any();
         var expectedPaths = modular ? V2AssemblyPaths.Concat(ModularAssemblyPaths).ToArray() : V2AssemblyPaths;

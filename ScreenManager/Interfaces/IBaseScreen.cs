@@ -1,20 +1,7 @@
-using System;
-
 namespace Core.ScreenManager.Interfaces
 {
-    /// <summary>
-    /// Описывает базовый экран, которым управляет ScreenManager.
-    /// </summary>
+    /// <summary>Обозначает представление, которое можно открыть через менеджер экранов.</summary>
     public interface IBaseScreen
     {
-        /// <summary>
-        /// Синхронно сообщает о закрытии экрана до освобождения подписки.
-        /// </summary>
-        IDisposable SubscribeClose(Action handler);
-
-        /// <summary>
-        /// Инициирует закрытие представления и уведомляет подписчиков.
-        /// </summary>
-        void Close();
     }
 }

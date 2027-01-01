@@ -58,7 +58,7 @@ if ($LASTEXITCODE -ne 0) { throw "Ошибка сборки Player: $player" }
 
 Сохраните `editmode.xml` и `editmode.log`. Режим `-TestResults` сравнивает регистрозависимые полные имена в XML, включая параметры `[TestCase]`. Все ожидаемые случаи должны завершиться со статусом `Passed`. Пропущенные, лишние и повторные имена приводят к ошибке.
 
-- Для текущего checkout оставьте `$core = @{}` и `$caseOptions = @{}`. По умолчанию скрипт сверяет все имена из [текущего списка Edit Mode](current-editmode.txt).
+- Для текущего checkout оставьте `$core = @{}` и `$caseOptions = @{}`. По умолчанию скрипт сверяет 164 случая из [текущего списка Edit Mode](current-editmode.txt).
 - Для опубликованного `v2.0.0` задайте `CoreGitRevision` с SHA из инструкции выше и `$caseOptions = @{ ExpectedCases = (Join-Path $integration 'v2-expected-editmode.txt') }`. [Архивный список v2](v2-expected-editmode.txt) содержит 85 случаев.
 
 Для повторной проверки готового XML выберите команду по ревизии отчёта.
@@ -75,11 +75,57 @@ if ($LASTEXITCODE -ne 0) { throw "Ошибка сборки Player: $player" }
 
 `BuildPlayer` собирает контент Addressables и Windows Player. Результат сборки записывается в `Artifacts/player-build.txt`, исполняемый файл находится в `Artifacts/Player/CoreIntegration.exe`. Сохраните `player.log` и отчёт сборки.
 
+### Повтор трёх проверок навигации с графикой
+
+Эти три случая входят в основной набор из 164. Для отдельной проверки отрисовки повторите их в `-batchmode` с графикой.
+
+```powershell
+$project = $withTests
+$navigationCases = @(
+    'Core.Tests.EditMode.ResourceAndNavigationTests.LateIndependentDocumentInheritsHiddenAndBlockedStateOnEveryEnable'
+    'Core.Tests.EditMode.ResourceAndNavigationTests.ReplacingContainerClosesHistoryAndIgnoresLateLoadingResult'
+    'Core.Tests.EditMode.ResourceAndNavigationTests.SuccessiveWindowsAndPopupsPreserveLayersAndReleaseFocusAndCapture'
+)
+$navigationFilter = '^(' + (($navigationCases | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')$'
+$navigationExpected = Join-Path $project 'navigation-graphics-expected.txt'
+$navigationCases | Set-Content -LiteralPath $navigationExpected -Encoding utf8
+& "$HOME/.codex/tools/unity-editor-gate/unity-editor-gate.ps1" run --project $project '--' $unity -projectPath $project -batchmode -buildTarget Win64 -runTests `
+    -testPlatform EditMode -assemblyNames Core.Tests.EditMode -testFilter $navigationFilter `
+    -testResults "$project\navigation-graphics.xml" -logFile "$project\navigation-graphics.log" |
+    Out-Host
+if ($LASTEXITCODE -ne 0) { throw "Ошибка Edit Mode навигации в $project" }
+& $verify -TestResults "$project\navigation-graphics.xml" -ExpectedCases $navigationExpected
+```
+
+## Проверка импортированного примера покупки
+
+Откройте тестовый проект `$withTests` из инструкции выше тем же редактором.
+
+```powershell
+& "$HOME/.codex/tools/unity-editor-gate/unity-editor-gate.ps1" run --project $withTests '--' $unity -projectPath $withTests
+```
+
+В **Window → Package Manager → IkarGames Core → Samples** нажмите **Import** у **UI Toolkit Purchase**. Дождитесь компиляции. Убедитесь, что пример и его каталог `Editor` появились в `Assets/Samples`. Закройте Editor для этого проекта перед запуском команды. В **Window → General → Test Runner → EditMode** тесты примера находятся в сборке `IkarGames.Samples.ShopPurchase.Tests`. [Манифест примера](../../package.json) · [Сборка тестов примера](../../Samples~/ShopPurchase/Editor/IkarGames.Samples.ShopPurchase.Tests.asmdef)
+
+Запустите только сборку тестов примера в `-batchmode` с графикой. Вызов `EditorWindow.ShowUtility` при подготовке тестов требует графическое устройство. Отдельный XML сверяется с [полным списком из 11 случаев](shop-sample-editmode.txt).
+
+```powershell
+$project = $withTests
+& "$HOME/.codex/tools/unity-editor-gate/unity-editor-gate.ps1" run --project $project '--' $unity -projectPath $project -batchmode -buildTarget Win64 -runTests `
+    -testPlatform EditMode -assemblyNames IkarGames.Samples.ShopPurchase.Tests `
+    -testResults "$project\shop-sample-editmode.xml" -logFile "$project\shop-sample-editmode.log" |
+    Out-Host
+if ($LASTEXITCODE -ne 0) { throw "Ошибка Edit Mode примера в $project" }
+& $verify -TestResults "$project\shop-sample-editmode.xml" -ExpectedCases (Join-Path $integration 'shop-sample-editmode.txt')
+```
+
+Сохраните XML и лог примера. Эти случаи проверяют полный результат покупки, включая причину отказа и идентификатор принятой транзакции, повторную попытку после отмены или ошибки и завершение старой привязки при смене предложения или снятии кнопки с панели. [Тесты примера](../../Samples~/ShopPurchase/Editor/ShopPurchaseExampleTests.cs)
+
 ## Модульный граф текущей ветки
 
-Проверка Unity и `Test-Integration.ps1 -ProjectPath` сопоставляют все пути asmdef в установленном пакете с полным профилем. У v2 пять определений. У модульной ветки 23 определения, включая 10 доменных и 10 Unity-сборок Core, две сборки генератора папок и одну тестовую. К модульному профилю относится любой пакет с путями сверх списка v2. Лишние или недостающие определения приводят к ошибке. [Список модулей](../../README.md#assembly-references)
+Проверка Unity и `Test-Integration.ps1 -ProjectPath` сопоставляют все пути asmdef в установленном пакете с полным профилем. У v2 пять определений. У модульной ветки 22 определения, включая 10 доменных и 9 Unity-сборок Core, две сборки генератора папок и одну тестовую. Две сборки в `Samples~` входят в проект потребителя после импорта примера и проверяются отдельно. К модульному профилю относится любой пакет с путями сверх списка v2. Лишние или недостающие определения приводят к ошибке. [Список модулей](../../README.md#assembly-references)
 
-`VerifyImport` проверяет графы Editor и Player, наличие собранных DLL в Editor и отсутствие ссылок доменных модулей на движок и сборки вне домена. `Test-Integration.ps1 -ProjectPath` сверяет входящие в пакет asmdef, их прямые ссылки и явные DLL с выгрузкой Unity. Сборки только для Editor и `Core.Tests.EditMode` отсутствуют в графе Player. `Core.ScreenManager` напрямую ссылается на `Core.ResourceLoader` и `Unity.Addressables`. Зависимость `Core.UI` от Zenject представлена подключаемой DLL `Zenject-usage.dll`. [Сборка экранов](../../ScreenManager/Core.ScreenManager.asmdef) · [Сборка UI](../../UI/Core.UI.asmdef)
+`VerifyImport` проверяет графы Editor и Player, наличие собранных DLL в Editor и отсутствие ссылок доменных модулей на движок и сборки вне домена. `Test-Integration.ps1 -ProjectPath` сверяет входящие в пакет asmdef, их прямые ссылки и явные DLL с выгрузкой Unity. Сборки только для Editor и `Core.Tests.EditMode` отсутствуют в графе Player. `Core.ScreenManager` напрямую ссылается на `Core.ResourceLoader` и `Unity.Addressables`. [Сборка экранов](../../ScreenManager/Core.ScreenManager.asmdef)
 
 ## Граф установки v2
 
@@ -115,7 +161,7 @@ if ($LASTEXITCODE -ne 0) { throw "Ошибка сборки Player: $player" }
 | Фикстура | Случаев | Что проверить после C06–C10 |
 | --- | ---: | --- |
 | [AssemblyBoundaryTests](../../Tests/EditMode/AssemblyBoundaryTests.cs) | 1 | C06 сохраняет независимость `Core.Domain` от Unity и `Core`, включая новый контракт шины. C10 дополнительно проверяет снятие ссылок в манифесте и asmdef. |
-| [BuyButtonTests](../../Tests/EditMode/BuyButtonTests.cs) | 1 | C09 переносит проверку маппинга и запасного ID иконки в потребителя, которому принадлежат цены и иконки. В примере UI Toolkit проверить результат покупки целиком, включая причину и `TransactionId`, одно действие на клик после повторной привязки и доступность повторной попытки после ошибки или отмены. C10 удаляет зависимости TMP из тестовой сборки. |
+| [BuyButtonTests](https://github.com/IKaRus8/IkarGamesCore/blob/735ad18655499e67014bf8aa2067f405855ab6f5/Tests/EditMode/BuyButtonTests.cs) | 1 | Исторический тест v2 проверял сопоставление ID ресурса с именем TMP-спрайта и запасное имя. Цены и иконки принадлежат потребителю. C09 проверяет поведение покупки в [импортированном примере](#проверка-импортированного-примера-покупки). |
 | [CurrencyObservationTests](../../Tests/EditMode/CurrencyObservationTests.cs) | 1 | C06 заменяет `ValueRx` на явное чтение текущего баланса и подписку на будущие изменения. Нулевое изменение и освобождённая подписка не уведомляют представление. Обработчик видит новый баланс и значение, уже переданное в буфер сохранения. Изменение другой валюты фильтруется по `CurrencyId`. |
 | [CustomEconomyTests](../../Tests/EditMode/CustomEconomyTests.cs) | 12 | Сохранить покупку и восстановление балансов, предметов и отложенных наград, все отказы формата и типов, группировку цены по типу и ID, снимки отложенной и немедленной выдачи. В C06 утверждения о балансе используют явное чтение вместо `ValueRx`. |
 | [EconomyStorageTests](../../Tests/EditMode/EconomyStorageTests.cs) | 9 | C06 заменяет один случай старой подписки сохранения проверкой кэширования модели, чтения сохранённого значения и записи при изменении через владельца даже без внешних подписчиков. Сохранить восемь случаев количества, конфликта типа и отказов инвентаря, отсутствующих ID и пустых ключей хранилища. |
@@ -133,5 +179,6 @@ if ($LASTEXITCODE -ne 0) { throw "Ошибка сборки Player: $player" }
 
 - **C06.** [Тесты шины](../../Tests/EditMode/EventBusTests.cs) проверяют один экземпляр у проектного и сценового потребителей, подписку с обычным токеном и Unity `ILifetime`, досрочную отписку, вложенную публикацию и продолжение доставки после ошибки. [Тесты валюты](../../Tests/EditMode/CurrencyObservationTests.cs) проверяют чтение актуального баланса при повторном подключении, принятие изменения до уведомления, повторную выдачу того же кошелька, одно уведомление о прямом изменении и отбор по `CurrencyId`. [Тесты инициализатора](../../Tests/EditMode/InitializationAndLazyLoadingTests.cs) проверяют доставку прогресса в главном потоке Unity после завершения шага в рабочем потоке и отбор уведомлений по текущему `AttemptId` при повторной попытке. [Тесты эффектов](../../Tests/EditMode/EffectTests.cs) и [модификаторов](../../Tests/EditMode/ModifierAndStatsTests.cs) проверяют отбор по `TargetId` и по паре `EntityId` и `Stat` соответственно. Повторное открытие экрана проверяется также на стороне WordArena в WA-145.
 - **C07.** [SaveLifecycleTests](../../Tests/EditMode/SaveLifecycleTests.cs) входят в список Edit Mode и переключаются в Play Mode для проверки трёхсекундного интервала при `timeScale = 0`, повтора после сбоя, паузы через общий получатель и остановки автосохранения при `Dispose`. Покрыты DI и `new SaveService(path)`. Файловые тесты проверяют финальную запись и ошибку при завершении. [Тесты ввода](../../Tests/EditMode/ResourceAndNavigationTests.cs) проверяют вложенные блокировки и освобождение регистраций.
-- **C08.** Утверждения о слоях и состоянии элементов дополняются Play Mode сценарием с реальными кликами, клавиатурой и захватом указателя. Открыть через Addressables окно и два попапа, закрыть через `Back`, проверить фон и ввод только верхнего слоя. Проверить закрытие во время загрузки, смену контейнера, повторное открытие того же ID и отказ префаба без `UIDocument` до записи в историю.
-- **C09–C10.** Проверить UI Toolkit сценарий покупки по результату и повторным нажатиям. Отдельно подтвердить импорт и сборку чистого Player на сокращённом графе. Сборка Player и управляемый провайдер в исходных тестах оставляют отдельную проверку загрузки реального Addressables-ассета в запущенном Player.
+- **C08.** В Play Mode открыть два окна и два попапа из реальных Addressables-ассетов. Вызвать `Back` и `CloseAll`, проверить порядок слоёв, одну подложку, удержание блокировки до освобождения и выгрузку ассетов после закрытия. Проверить ввод верхнего слоя реальными кликами, фокусом, клавиатурой и захватом указателя. Повторить запрос того же ID во время загрузки, показа и после закрытия. Проверить освобождение панелей и загрузок при отмене и смене контейнера, а также отказ префаба без активного `UIDocument` до записи в историю.
+- **C09.** Выполнить [проверки импортированного примера покупки](#проверка-импортированного-примера-покупки).
+- **C10.** Подтвердить импорт и сборку чистого Player на сокращённом графе. Загрузку реального Addressables-ассета проверить отдельно в запущенном Player.

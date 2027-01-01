@@ -65,14 +65,19 @@ namespace Core.ScreenManager.Interfaces
     /// <summary>Управляет историей окон и попапов в главном потоке Unity.</summary>
     public interface IScreenManager
     {
-        /// <summary>Открывает представление. Для открытого или загружаемого идентификатора возвращает default.</summary>
+        /// <summary>Открывает представление и возвращает его. Для уже занятого идентификатора возвращает default.</summary>
+        /// <remarks>Сброс истории или смена контейнера во время показа возвращает default.</remarks>
         UniTask<T> ShowAsync<T>(
             ScreenDefinition<T> definition,
             CancellationToken token = default,
             IInstantiator instantiator = null) where T : IBaseScreen;
 
-        /// <summary>Откладывает показ до освобождения истории.</summary>
-        void Enqueue<T>(ScreenDefinition<T> definition, Action<T> onShown = null) where T : IBaseScreen;
+        /// <summary>Ждёт пустой истории и открывает представление. Для уже занятого идентификатора возвращает default.</summary>
+        /// <remarks>Запрос, снятый при очистке истории или смене контейнера, возвращает default.</remarks>
+        UniTask<T> EnqueueAsync<T>(ScreenDefinition<T> definition, CancellationToken token = default) where T : IBaseScreen;
+
+        /// <summary>Закрывает указанное представление и сообщает, было ли оно в истории.</summary>
+        bool Close(IBaseScreen view);
 
         /// <summary>Закрывает верхний слой и сообщает, был ли переход.</summary>
         bool Back();

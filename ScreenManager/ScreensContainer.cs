@@ -1,86 +1,152 @@
+using System;
 using UnityEngine;
-using UnityEngine.UI;
+using UnityEngine.UIElements;
 using Zenject;
+using Object = UnityEngine.Object;
 
 namespace Core.ScreenManager
 {
+    /// <summary>Подключает менеджер экранов к сцене и владеет её служебными панелями.</summary>
     public class ScreensContainer : MonoBehaviour
     {
         private static readonly Color PopupShade = new(0f, 0f, 0f, 0.46f);
 
         [SerializeField] private Transform _activeScreenContainer;
-        [SerializeField] private GameObject _blocker;
+        [SerializeField] private PanelSettings _panelSettings;
 
-        private ScreenContainerProvider _provider;
-        private Canvas _canvas;
-        private GraphicRaycaster _inputBarrier;
-        private Canvas _blockerCanvas;
-        private Graphic _blockerGraphic;
+        private ScreenManager _manager;
+        private IInstantiator _instantiator;
+        private Overlay _backdrop;
+        private Overlay _inputBarrier;
 
-        public Transform ActiveScreenContainer => _activeScreenContainer;
-        internal int BaseSortingOrder => _canvas.sortingOrder;
+        /// <summary>Родитель экземпляров экранов и служебных UIDocument вне дерева UIDocument.</summary>
+        public Transform ActiveScreenContainer => _activeScreenContainer ? _activeScreenContainer : transform;
+
+        internal int BaseSortingOrder => Mathf.CeilToInt(_panelSettings.sortingOrder);
 
         [Inject]
-        private void Construct(ScreenContainerProvider provider, IInstantiator instantiator)
+        private void Construct(ScreenManager manager, IInstantiator instantiator)
         {
-            _provider = provider;
-            _provider.RegisterContainer(this, instantiator);
+            _manager = manager;
+            _instantiator = instantiator;
+            if (isActiveAndEnabled)
+            {
+                Register();
+            }
         }
 
-        private void Awake()
+        private void OnEnable() => Register();
+
+        private void OnDisable() => _manager?.UnregisterContainer(this);
+
+        internal void CreateLayers()
         {
-            _canvas = GetComponentInParent<Canvas>();
+            var parent = ActiveScreenContainer;
+            if (parent.GetComponentInParent<UIDocument>(includeInactive: true))
+            {
+                throw new InvalidOperationException("Screen documents must have a parent outside any UIDocument.");
+            }
 
-            if (!_blocker.TryGetComponent(out _blockerCanvas))
-                _blockerCanvas = _blocker.AddComponent<Canvas>();
-            _blockerCanvas.overrideSorting = true;
-            if (!_blocker.TryGetComponent<GraphicRaycaster>(out _))
-                _blocker.AddComponent<GraphicRaycaster>();
+            if (!_panelSettings)
+            {
+                throw new InvalidOperationException("ScreensContainer requires PanelSettings.");
+            }
 
-            if (!_blocker.TryGetComponent(out _blockerGraphic))
-                _blockerGraphic = _blocker.AddComponent<Image>();
-            ConfigureShield(_blockerGraphic);
-            SetBlocker(false, null);
-            InitializeInputBarrier();
+            try
+            {
+                _backdrop = new Overlay(parent, _panelSettings, "screen-popup-backdrop", BaseSortingOrder);
+                _inputBarrier = new Overlay(parent, _panelSettings, "screen-input-barrier", float.MaxValue);
+            }
+            catch
+            {
+                ReleaseLayers();
+                throw;
+            }
         }
 
-        private void OnDestroy() => _provider?.UnregisterContainer(this);
-
-        internal void SetBlocker(bool occupied, int? popupSortingOrder)
+        internal void SetLayers(bool occupied, int? popupOrder, bool blocked)
         {
-            _blockerCanvas.sortingOrder = popupSortingOrder ?? BaseSortingOrder;
-            _blockerGraphic.color = popupSortingOrder.HasValue ? PopupShade : Color.clear;
-            _blocker.SetActive(occupied);
+            _backdrop.Apply(occupied, popupOrder ?? BaseSortingOrder, popupOrder.HasValue ? PopupShade : Color.clear);
+            _inputBarrier.Apply(blocked, float.MaxValue, Color.clear);
         }
 
-        internal void SetInputBlocked(bool blocked) => _inputBarrier.enabled = blocked;
-
-        private void InitializeInputBarrier()
+        internal void ReleaseLayers()
         {
-            var barrier = new GameObject("Screen Input Barrier",
-                typeof(RectTransform), typeof(Canvas), typeof(GraphicRaycaster), typeof(Image));
-            _inputBarrier = barrier.GetComponent<GraphicRaycaster>();
-            _inputBarrier.enabled = false;
-            var rect = (RectTransform)barrier.transform;
-            rect.SetParent(_blocker.transform.parent, false);
-            rect.anchorMin = Vector2.zero;
-            rect.anchorMax = Vector2.one;
-            rect.offsetMin = Vector2.zero;
-            rect.offsetMax = Vector2.zero;
-
-            var canvas = barrier.GetComponent<Canvas>();
-            canvas.overrideSorting = true;
-            canvas.sortingOrder = short.MaxValue;
-            ConfigureShield(barrier.GetComponent<Image>());
-            // Реестр графики готов заранее, чтобы следующий луч в кадре уже встретил барьер.
-            Canvas.ForceUpdateCanvases();
+            _inputBarrier?.Dispose();
+            _backdrop?.Dispose();
+            _inputBarrier = null;
+            _backdrop = null;
         }
 
-        private static void ConfigureShield(Graphic shield)
+        private void Register() => _manager?.RegisterContainer(this, _instantiator);
+
+        private sealed class Overlay : IDisposable
         {
-            shield.color = Color.clear;
-            shield.raycastTarget = true;
-            shield.canvasRenderer.cullTransparentMesh = false;
+            private readonly GameObject _owner;
+            private readonly PanelSettings _settings;
+            private readonly VisualElement _element;
+
+            public Overlay(Transform parent, PanelSettings template, string name, float order)
+            {
+                _settings = Object.Instantiate(template);
+                _owner = new GameObject(name);
+                try
+                {
+                    _owner.SetActive(false);
+                    _owner.transform.SetParent(parent, worldPositionStays: false);
+                    _settings.sortingOrder = order;
+                    var document = _owner.AddComponent<UIDocument>();
+                    document.panelSettings = _settings;
+                    _owner.SetActive(true);
+
+                    var root = document.rootVisualElement;
+                    root.pickingMode = PickingMode.Ignore;
+                    _element = new VisualElement { name = name };
+                    _element.style.position = Position.Absolute;
+                    _element.style.left = 0;
+                    _element.style.top = 0;
+                    _element.style.right = 0;
+                    _element.style.bottom = 0;
+                    Apply(active: false, order, Color.clear);
+                    root.Add(_element);
+                }
+                catch
+                {
+                    Dispose();
+                    throw;
+                }
+            }
+
+            public void Apply(bool active, float order, Color color)
+            {
+                _settings.sortingOrder = order;
+                _element.style.backgroundColor = color;
+                _element.style.display = active ? DisplayStyle.Flex : DisplayStyle.None;
+                _element.pickingMode = active ? PickingMode.Position : PickingMode.Ignore;
+            }
+
+            public void Dispose()
+            {
+                if (_owner)
+                {
+                    _owner.SetActive(false);
+                    DestroyOwned(_owner);
+                }
+
+                DestroyOwned(_settings);
+            }
+
+            private static void DestroyOwned(Object owned)
+            {
+                if (Application.isPlaying)
+                {
+                    Object.Destroy(owned);
+                }
+                else
+                {
+                    Object.DestroyImmediate(owned);
+                }
+            }
         }
     }
 }

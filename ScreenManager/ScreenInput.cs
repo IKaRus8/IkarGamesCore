@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
-using UnityEngine;
-using UnityEngine.EventSystems;
 using UnityEngine.UIElements;
 
 namespace Core.ScreenManager
@@ -11,30 +9,28 @@ namespace Core.ScreenManager
     {
         private readonly Action _refreshLayers;
         private readonly Dictionary<VisualElement, SceneInputRoot> _roots = new();
-        private bool _behindPopup;
+        private bool _occupied;
+        private bool _disposed;
         private int _blockCount;
 
         public ScreenInput(Action refreshLayers) => _refreshLayers = refreshLayers;
 
         public bool IsBlocked => _blockCount > 0;
-        public bool IsBehindPopup => _behindPopup;
-
-        public void ClearSelectionOutside(Transform topScreen)
-        {
-            var events = EventSystem.current;
-            if (events && events.currentSelectedGameObject is { } selected && selected &&
-                (IsBlocked || (topScreen && !selected.transform.IsChildOf(topScreen))))
-            {
-                events.SetSelectedGameObject(null);
-            }
-        }
+        public bool IsBehindPopup { get; private set; }
 
         public IDisposable Acquire()
         {
             if (++_blockCount == 1)
             {
-                _refreshLayers();
-                ApplyToSceneRoots(true);
+                try
+                {
+                    _refreshLayers();
+                }
+                catch
+                {
+                    Release();
+                    throw;
+                }
             }
 
             return new Registration(Release);
@@ -42,62 +38,79 @@ namespace Core.ScreenManager
 
         public IDisposable RegisterRoot(VisualElement root)
         {
-            var registration = new SceneInputRoot(root);
-            if (!_roots.TryAdd(root, registration))
+            if (_roots.ContainsKey(root))
             {
                 throw new InvalidOperationException("This scene input root is already registered.");
             }
 
-            if (_behindPopup)
-                UpdateRootFilters();
-
-            if (IsBlocked)
+            var registration = new SceneInputRoot(root);
+            _roots.Add(root, registration);
+            try
             {
-                registration.Block();
+                ApplyToSceneRoots();
+            }
+            catch
+            {
+                Unregister(registration);
+                throw;
             }
 
-            return new Registration(() =>
+            return new Registration(() => Unregister(registration));
+        }
+
+        public void SetSceneState(bool occupied, bool behindPopup)
+        {
+            if (_disposed)
             {
-                if (_roots.Remove(root))
-                {
-                    registration.Unregister();
-                    if (_behindPopup)
-                        UpdateRootFilters();
-                }
-            });
+                return;
+            }
+
+            _occupied = occupied;
+            IsBehindPopup = behindPopup;
+            ApplyToSceneRoots();
         }
 
         public void Dispose()
         {
-            _behindPopup = false;
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            IsBehindPopup = false;
             _blockCount = 0;
             var registrations = new List<SceneInputRoot>(_roots.Values);
             _roots.Clear();
             foreach (var registration in registrations)
             {
-                registration.Unregister();
+                registration.Dispose();
             }
         }
 
-        public void SetPopupBlur(bool behindPopup)
+        private void Unregister(SceneInputRoot registration)
         {
-            if (_behindPopup == behindPopup)
-                return;
-
-            _behindPopup = behindPopup;
-            UpdateRootFilters();
+            if (_roots.TryGetValue(registration.Root, out var current) && current == registration)
+            {
+                _roots.Remove(registration.Root);
+                registration.Dispose();
+                ApplyToSceneRoots();
+            }
         }
 
-        private void UpdateRootFilters()
+        private void ApplyToSceneRoots()
         {
-            foreach (var (root, registration) in _roots)
+            // Потеря фокуса или захвата может изменить регистрации и состояние слоёв.
+            foreach (var registration in new List<SceneInputRoot>(_roots.Values))
             {
-                // Если зарегистрированы оба документа, фильтр родителя уже охватывает потомка.
-                var ancestor = root.parent;
+                registration.SetBlocked(_occupied || IsBlocked);
+                var ancestor = registration.Root.hierarchy.parent;
                 while (ancestor != null && !_roots.ContainsKey(ancestor))
-                    ancestor = ancestor.parent;
+                {
+                    ancestor = ancestor.hierarchy.parent;
+                }
 
-                registration.Blur.Set(_behindPopup && ancestor == null ? root : null);
+                registration.SetBlur(IsBehindPopup && ancestor == null);
             }
         }
 
@@ -105,35 +118,7 @@ namespace Core.ScreenManager
         {
             if (IsBlocked && --_blockCount == 0)
             {
-                ApplyToSceneRoots(false);
                 _refreshLayers();
-            }
-        }
-
-        private void ApplyToSceneRoots(bool blocked)
-        {
-            // Сброс фокуса или захвата указателя может отключить представление.
-            foreach (var registration in new List<SceneInputRoot>(_roots.Values))
-            {
-                if (blocked)
-                {
-                    registration.Block();
-                }
-                else
-                {
-                    registration.Restore();
-                }
-            }
-        }
-
-        private static bool OwnsElement(VisualElement root, VisualElement element) =>
-            root == element || root.Contains(element);
-
-        internal static void BlurWithin(VisualElement root)
-        {
-            if (root.focusController?.focusedElement is VisualElement focused && OwnsElement(root, focused))
-            {
-                focused.Blur();
             }
         }
 
@@ -146,63 +131,35 @@ namespace Core.ScreenManager
             public void Dispose() => Interlocked.Exchange(ref _release, null)?.Invoke();
         }
 
-        private sealed class SceneInputRoot
+        private sealed class SceneInputRoot : IDisposable
         {
-            private VisualElement _root;
-            private bool? _enabledBeforeBlock;
+            private readonly ScreenInputRoot _input;
+            private readonly PopupBlur _blur = new();
+            private bool _disposed;
 
-            public SceneInputRoot(VisualElement root) => _root = root;
-
-            public PopupBlur Blur { get; } = new();
-
-            public void Block()
+            public SceneInputRoot(VisualElement root)
             {
-                var root = _root;
-                if (root == null || _enabledBeforeBlock.HasValue)
-                {
-                    return;
-                }
+                Root = root;
+                _input = new ScreenInputRoot(root);
+            }
 
-                _enabledBeforeBlock = root.enabledSelf;
-                root.SetEnabled(false);
-                if (_root == null)
-                {
-                    return;
-                }
+            public VisualElement Root { get; }
 
-                BlurWithin(root);
+            public void SetBlocked(bool blocked) => _input.SetBlocked(blocked);
 
-                var panel = root.panel;
-                if (panel == null)
+            public void SetBlur(bool blurred)
+            {
+                if (!_disposed)
                 {
-                    return;
-                }
-
-                for (var pointerId = 0; pointerId < PointerId.maxPointers && _root != null; pointerId++)
-                {
-                    if (panel.GetCapturingElement(pointerId) is VisualElement captured && OwnsElement(root, captured))
-                    {
-                        captured.ReleasePointer(pointerId);
-                    }
+                    _blur.Set(blurred ? Root : null);
                 }
             }
 
-            public void Restore()
+            public void Dispose()
             {
-                if (_root == null || _enabledBeforeBlock is not { } wasEnabled)
-                {
-                    return;
-                }
-
-                _enabledBeforeBlock = null;
-                _root.SetEnabled(wasEnabled);
-            }
-
-            public void Unregister()
-            {
-                Blur.Set(null);
-                Restore();
-                _root = null;
+                _disposed = true;
+                _blur.Set(null);
+                _input.Dispose();
             }
         }
     }
@@ -210,32 +167,92 @@ namespace Core.ScreenManager
     /// <summary>На время показа попапов добавляет один фильтр без остановки обновлений документа.</summary>
     internal sealed class PopupBlur
     {
+        private readonly Dictionary<VisualElement, StyleList<FilterFunction>> _previous = new();
+        private readonly List<VisualElement> _departed = new();
         private VisualElement _root;
-        private StyleList<FilterFunction> _previous;
+        private IVisualElementScheduledItem _scheduled;
 
         public void Set(VisualElement root)
         {
             if (root == _root)
-                return;
-
-            if (_root != null)
-                _root.style.filter = _previous;
-
-            _root = root;
-            if (root == null)
             {
-                _previous = default;
                 return;
             }
 
-            _previous = root.style.filter;
-            var filters = _previous.value == null
+            _scheduled?.Pause();
+            _scheduled = null;
+            foreach (var (element, previous) in _previous)
+            {
+                element.style.filter = previous;
+            }
+
+            _previous.Clear();
+            _departed.Clear();
+            _root = root;
+            if (root == null)
+            {
+                return;
+            }
+
+            if (root.panel?.visualTree != root)
+            {
+                Apply(root);
+                return;
+            }
+
+            // Фильтр на корневом RenderTree панели нельзя безопасно снять в Unity 6000.7.
+            // UIDocument может пересоздать дочерний корень без обновления стека экранов.
+            UpdatePanelChildren();
+            _scheduled = root.schedule.Execute(UpdatePanelChildren).Every(0);
+        }
+
+        private void UpdatePanelChildren()
+        {
+            _departed.Clear();
+            foreach (var element in _previous.Keys)
+            {
+                if (element.hierarchy.parent != _root)
+                {
+                    _departed.Add(element);
+                }
+            }
+
+            foreach (var element in _departed)
+            {
+                element.style.filter = _previous[element];
+                _previous.Remove(element);
+            }
+
+            var children = _root.hierarchy;
+            for (var index = 0; index < children.childCount; index++)
+            {
+                var element = children[index];
+                if (element.style.display.value != DisplayStyle.None)
+                {
+                    Apply(element);
+                }
+            }
+        }
+
+        private void Apply(VisualElement element)
+        {
+            if (_previous.ContainsKey(element))
+            {
+                return;
+            }
+
+            var previous = element.style.filter;
+            var previousFilters = previous.keyword == StyleKeyword.Null
+                ? element.resolvedStyle.filter
+                : previous.value;
+            var filters = previousFilters == null
                 ? new List<FilterFunction>()
-                : new List<FilterFunction>(_previous.value);
+                : new List<FilterFunction>(previousFilters);
             var blur = new FilterFunction(FilterFunctionType.Blur);
             blur.AddParameter(new FilterParameter(2f));
             filters.Add(blur);
-            root.style.filter = new StyleList<FilterFunction>(filters);
+            element.style.filter = new StyleList<FilterFunction>(filters);
+            _previous.Add(element, previous);
         }
     }
 }
