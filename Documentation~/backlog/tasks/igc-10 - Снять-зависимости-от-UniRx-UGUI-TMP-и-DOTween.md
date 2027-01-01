@@ -4,7 +4,7 @@ title: Снять зависимости от UniRx, UGUI, TMP и DOTween
 status: Review
 assignee: []
 created_date: '2026-12-30T14:07:00Z'
-updated_date: '2027-01-01T15:26:00Z'
+updated_date: '2027-01-01T15:29:00Z'
 labels: []
 dependencies:
   - IGC-8
@@ -14,6 +14,7 @@ references:
   - Core.asmdef
   - Utilities/Core.Utilities.asmdef
   - Documentation~/Integration~/Test-Integration.ps1
+  - https://github.com/IKaRus8/IkarGamesCore/pull/4
 documentation:
   - Documentation~/PLAN.md
 priority: medium
