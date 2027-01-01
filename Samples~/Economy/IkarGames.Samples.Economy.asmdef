@@ -1,0 +1,24 @@
+{
+    "name": "IkarGames.Samples.Economy",
+    "rootNamespace": "IkarGames.Samples.Economy",
+    "references": [
+        "Core.Currencies",
+        "Core.Domain",
+        "Core.Events",
+        "Core.Inventory",
+        "Core.Purchase",
+        "Core.ResourceLoader",
+        "Core.Resources",
+        "Core.Rewards",
+        "Core.Saves.Api",
+        "Core.Saves.Json",
+        "UniTask"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "Newtonsoft.Json.dll"
+    ]
+}

@@ -1,0 +1,16 @@
+{
+    "name": "IkarGames.Samples.Navigation",
+    "rootNamespace": "IkarGames.Samples.Navigation",
+    "references": [
+        "Core.Domain",
+        "Core.Events",
+        "Core.ResourceLoader",
+        "Core.ScreenManager",
+        "UniTask",
+        "Zenject"
+    ],
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "Zenject-usage.dll"
+    ]
+}
