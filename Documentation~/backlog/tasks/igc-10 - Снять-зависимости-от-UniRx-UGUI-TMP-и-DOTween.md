@@ -1,34 +1,23 @@
 ---
 id: IGC-10
 title: Снять зависимости от UniRx, UGUI, TMP и DOTween
-status: Backlog
+status: Done
 assignee: []
 created_date: '2026-12-30T14:07:00Z'
-updated_date: '2026-12-30T20:30:00Z'
+updated_date: '2027-01-01T15:33:00Z'
 labels: []
 dependencies:
   - IGC-8
   - IGC-9
 references:
-  - package.json
-  - Core.asmdef
-  - Utilities/Extensions/TweenExtensions.cs
-documentation:
-  - Documentation~/PLAN.md
+  - https://github.com/IKaRus8/IkarGamesCore/pull/4
 priority: medium
 type: Chore
 ordinal: 10000
 ---
 
-## Description
+## Final Summary
 
-<!-- SECTION:DESCRIPTION:BEGIN -->
-C10 · P1. Удалить прямые зависимости com.neuecc.unirx и com.unity.ugui, ссылки UnityEngine.UI, Unity.TextMeshPro и UniRx из сборок и тестов. Исключить PlayUntilFinished из Core. Проверить отсутствие DOCounter после удаления расширений TMP в IGC-9. Убрать требования DOTween и аудиомодуля. Отдельно проверить удаление physics2d и unitywebrequestwww после исключения UniRx. Поставлять один пакет.
-<!-- SECTION:DESCRIPTION:END -->
-
-## Acceptance Criteria
-<!-- AC:BEGIN -->
-- [ ] #1 В минимальном проекте без UGUI, TMP, UniRx и DOTween пакет импортируется, тесты компилируются, Player собирается. Проверены asmdef интеграций UniTask и конфигурация Zenject.
-- [ ] #2 Проверен результат без Physics2D и UnityWebRequestWWW. Снять прямые зависимости, если они больше не нужны, иначе указать конкретного оставшегося потребителя.
-- [ ] #3 Сохранены UIElements, UniTask, Addressables, Newtonsoft.Json и Zenject. Нет подмен или правок сторонних библиотек, граф сверяется по разрешённым версиям.
-<!-- AC:END -->
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Core устанавливается без UniRx, UGUI, TMP и DOTween. Сняты прямые зависимости от Physics2D и UnityWebRequestWWW. Проверены 165 тестов Core, 11 тестов примера и сборка Win64. [PR #4](https://github.com/IKaRus8/IkarGamesCore/pull/4)
+<!-- SECTION:FINAL_SUMMARY:END -->

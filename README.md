@@ -4,40 +4,44 @@
 
 ## Install
 
-Install Git and make it available on `PATH`. Import Zenject and DOTween into the Unity project before resolving the package. Use one installed copy of each dependency and remove any previous source copy of Core from the project when switching to the Git package. [Unity Git dependencies](https://docs.unity.com/en-us/engine/6000.0/manual/packages-list/upm-git)
+Import one configured copy of Extenject 9.2.0 into the Unity project before resolving Core. Use a distribution with the `Zenject` assembly and `Zenject-usage.dll` and keep `ZEN_SIGNALS_ADD_UNIRX` disabled.
 
-In `Packages/manifest.json`, merge the entries below into the existing `dependencies` and `scopedRegistries`. If `https://package.openupm.com` is already configured, add the scopes to that entry. OpenUPM resolves UniTask and UniRx. [Unity scoped registries](https://docs.unity3d.com/6000.0/Documentation/Manual/upm-scoped-use.html)
+Use one `com.ikargames.core` entry in `Packages/manifest.json`. To use the current local checkout, set the entry to `file:D:/Work/Projects/IkarGamesCore`. Remove any previous source copy of Core from `Assets` when switching to the package.
+
+For a published commit, install Git, make it available on `PATH`, and replace `<commit-sha>` below with the full SHA you intend to use. Merge the entries into your existing manifest. If OpenUPM is already configured, add `com.cysharp.unitask` to its scopes. [Unity Git dependencies](https://docs.unity.com/en-us/engine/6000.0/manual/packages-list/upm-git) · [Unity scoped registries](https://docs.unity3d.com/6000.0/Documentation/Manual/upm-scoped-use.html)
 
 ```json
 {
   "dependencies": {
-    "com.ikargames.core": "https://github.com/IKaRus8/IkarGamesCore.git#v2.0.0",
-    "com.unity.modules.audio": "1.0.0"
+    "com.ikargames.core": "https://github.com/IKaRus8/IkarGamesCore.git#<commit-sha>"
   },
   "scopedRegistries": [
     {
       "name": "OpenUPM",
       "url": "https://package.openupm.com",
-      "scopes": ["com.cysharp.unitask", "com.neuecc.unirx"]
+      "scopes": ["com.cysharp.unitask"]
     }
   ]
 }
 ```
 
-With the registry in place, you can also use **Package Manager → Add package from git URL** and enter `https://github.com/IKaRus8/IkarGamesCore.git#v2.0.0`. The repository root contains [package.json](package.json), so the URL needs no `?path=` parameter.
+With the registry in place, you can also use **Package Manager → Add package from git URL** with the same pinned URL. The repository root contains [package.json](package.json).
 
 ## Dependencies
 
 | Installed by | Dependency | Version or configuration |
 | --- | --- | --- |
-| Unity Package Manager via OpenUPM | `com.cysharp.unitask`, `com.neuecc.unirx` | `2.5.11`, `7.1.0` |
-| Unity Package Manager | `com.unity.addressables`, `com.unity.nuget.newtonsoft-json`, `com.unity.ugui` | `4.2.0`, `3.2.2`, `2.7.0` |
-| Unity built-in modules | `com.unity.modules.physics2d`, `com.unity.modules.uielements`, `com.unity.modules.unitywebrequestwww` | `1.0.0` each |
-| Consumer project | Zenject | `9.1.0`, with the `Zenject` assembly |
-| Consumer project | DOTween | `1.2.765`, including `Modules` and the `DOTween.Modules` assembly. Enable `com.unity.modules.audio` `1.0.0` when importing the DOTween Audio module. |
+| Unity Package Manager via OpenUPM | `com.cysharp.unitask` | `2.5.11` |
+| Unity Package Manager | `com.unity.addressables`, `com.unity.nuget.newtonsoft-json` | `4.2.0`, `3.2.2` |
+| Unity built-in module | `com.unity.modules.uielements` | `1.0.0` |
+| Consumer project | Extenject | `9.2.0`, with `Zenject` and `Zenject-usage.dll`, without `ZEN_SIGNALS_ADD_UNIRX` |
 | Consumer project, for tests | `com.unity.test-framework` | `1.9.0` |
 
-For v2.0.0, reference `Core` from assemblies that use Unity adapters and `Core.Domain` from assemblies that use domain contracts or models. A project that uses purchases or rewards supplies its own handlers for its resource kinds and provides its item factory and JSON converters as needed.
+The current checkout drops UGUI/TMP, UniRx, DOTween, Audio, Physics 2D, and UnityWebRequestWWW from the Core installation requirements. Consumers can install dependencies their own code uses. Projects using purchases or rewards supply handlers for their resource kinds and provide their item factory and JSON converters as needed. [Clean integration project](Documentation~/Integration~/README.md)
+
+## Published v2.0.0
+
+For a project pinned to `v2.0.0`, use its archived installation and API instructions. WordArena stays on that pin until its [WA-146 migration](Documentation~/PLAN.md#сопровождение-wordarena-при-обновлении-core). [v2.0.0 README](https://github.com/IKaRus8/IkarGamesCore/blob/v2.0.0/README.md)
 
 ## Resource types in v2
 
@@ -45,7 +49,7 @@ Define resource types as string constants in the consuming project. `IResourceMo
 
 `PurchaseCostHandlers.CheckFormat` rejects a blank type as `InvalidCost` and an unregistered type as `UnsupportedCostType` before checking balances. A reward with a blank or unregistered type fails purchase validation as `UnsupportedReward` and is skipped by immediate grants. A choice needs a nonblank type and valid options. The service resolves handlers for the options.
 
-`PendingRewardService` takes `IInventory` and `ISaveService` and keeps pending rewards in `save.inventory`. The entry has the reserved type `core.pending-reward`, while its `Reward` retains the consumer's resource type. Direct calls to `Add` reject blank resource types in the reward or its options. If your project stores numeric type discriminators, keep the mapping to string constants in your serialization code. Remove any `IPendingRewardImporter` implementation and binding when upgrading from v1. [Resource contract](Domain/Resources/Interfaces/IResourceModel.cs) · [Cost handlers](Domain/Purchase/PurchaseCostHandlers.cs) · [Reward service](Domain/Rewards/RewardService.cs) · [Pending rewards](Domain/Rewards/PendingRewardService.cs)
+`PendingRewardService` takes `IInventory` and `ISaveService` and keeps pending rewards in `save.inventory`. The entry has the reserved type `core.pending-reward`, while its `Reward` retains the consumer's resource type. Direct calls to `Add` reject blank resource types in the reward or its options. If your project stores numeric type discriminators, keep the mapping to string constants in your serialization code. Remove any `IPendingRewardImporter` implementation and binding when upgrading from v1. [Resource contract](https://github.com/IKaRus8/IkarGamesCore/blob/v2.0.0/Domain/Resources/Interfaces/IResourceModel.cs) · [Cost handlers](https://github.com/IKaRus8/IkarGamesCore/blob/v2.0.0/Domain/Purchase/PurchaseCostHandlers.cs) · [Reward service](https://github.com/IKaRus8/IkarGamesCore/blob/v2.0.0/Domain/Rewards/RewardService.cs) · [Pending rewards](https://github.com/IKaRus8/IkarGamesCore/blob/v2.0.0/Domain/Rewards/PendingRewardService.cs)
 
 ## v2.0.0 example
 
@@ -53,9 +57,9 @@ The v2.0.0 Edit Mode example wires custom currency and inventory handlers into p
 
 [Published v2.0.0 purchase button](https://github.com/IKaRus8/IkarGamesCore/blob/735ad18655499e67014bf8aa2067f405855ab6f5/UI/BuyButton.cs)
 
-## Upgrade from v2 to v3
+## Upgrade from v2
 
-The API and assembly layout below describe the current checkout on the way to `3.0.0`. Use the published `v2.0.0` pin above for projects that still use the v2 API. WordArena stays on that pin until its [WA-146 migration](Documentation~/PLAN.md#сопровождение-wordarena-при-обновлении-core).
+The following API and assembly layout describe the current checkout. Projects that used `tween.PlayUntilFinished(token)` move tween playback and waiting into the consumer's animation code. If your project keeps DOTween, supply and configure your own copy, pass the owner's cancellation token, and call `tween.Kill()` in a `finally` block so the tween is cleaned up on completion or cancellation.
 
 ### Assembly references
 
@@ -166,7 +170,7 @@ In Play Mode, load two windows and two popups from Addressables and verify that 
 
 Import **UI Toolkit Purchase** from IkarGames Core’s **Samples** tab in Package Manager for the current checkout. The sample binds a native UI Toolkit `Button` to a purchase command carrying the product ID at the time of the click. Create the binding on the Unity main thread, supply your product lookup and cancellable confirmation, and display the complete `PurchaseResult` including `Reason` and `TransactionId`. Call `Bind(productId)` when showing the offer and after the button reattaches, `Unbind()` when hiding the offer, and `Dispose()` when destroying the binding. Detaching the button also cancels its binding. [Purchase sample](Samples~/ShopPurchase/ShopPurchaseExample.cs) · [PurchaseResult](Domain/Purchase/PurchaseResult.cs) · [Imported sample checks](Documentation~/Integration~/README.md#проверка-импортированного-примера-покупки)
 
-Use native UI Toolkit controls in screen code and keep price display, localization, and icons with the consumer. The sample covers the purchase button. Package dependency removal is tracked in C10, and the economy and navigation examples are tracked in C11. [Roadmap](Documentation~/PLAN.md)
+Use native UI Toolkit controls in screen code and keep price display, localization, and icons with the consumer. The sample covers the purchase button. The economy and navigation examples are tracked in C11. [Roadmap](Documentation~/PLAN.md)
 
 ### Currency operations
 
@@ -265,11 +269,11 @@ Add `"com.unity.test-framework": "1.9.0"` under `dependencies` and add `"com.ika
 
 After Unity resolves and imports the package, initialize Addressables if this is a new project with no settings. Open **Window → Asset Management → Addressables → Groups** and select **Create Addressables Settings**. The default settings are sufficient for the package tests. For automated setup, create them before the test run with `AddressableAssetSettingsDefaultObject.GetSettings(true)`.
 
-Open **Window → General → Test Runner**, select **EditMode**, and run `Core.Tests.EditMode`. The current checkout has 164 package cases. Run the imported purchase sample separately using the [sample checks](Documentation~/Integration~/README.md#проверка-импортированного-примера-покупки). [Unity project manifest](https://docs.unity3d.com/6000.0/Documentation/Manual/upm-manifestPrj.html)
+Open **Window → General → Test Runner**, select **EditMode**, and run `Core.Tests.EditMode`. The current checkout has 165 package cases. Run the imported purchase sample separately using the [sample checks](Documentation~/Integration~/README.md#проверка-импортированного-примера-покупки). [Unity project manifest](https://docs.unity3d.com/6000.0/Documentation/Manual/upm-manifestPrj.html)
 
 ## Update or roll back
 
-To update, change the `#v2.0.0` suffix to a published tag. Let Unity resolve the dependencies, verify the resolved revision in `Packages/packages-lock.json`, run the package tests, and exercise the affected application flows. Commit `Packages/manifest.json` and the Unity-generated `Packages/packages-lock.json` together.
+To update a Git installation, replace its pin with the full SHA of the published commit you want to use. Let Unity resolve the dependencies, verify the resolved revision in `Packages/packages-lock.json`, run the package tests, and exercise the affected application flows. Commit `Packages/manifest.json` and the Unity-generated `Packages/packages-lock.json` together.
 
 When updating from `v1.0.0`, change the package pin and the consumer code together. Update resource and inventory models, handler registrations, and serialization adapters to the string contract. Then run the tests against the resolved v2 revision.
 
