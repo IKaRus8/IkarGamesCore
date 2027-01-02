@@ -135,10 +135,10 @@ $modularAssemblyPaths = @(
     'ResourceLoader/Core.ResourceLoader.asmdef',
     'Saves/Core.Saves.Unity.asmdef',
     'ScreenManager/Core.ScreenManager.asmdef',
+    'ScreenManager/Editor/Core.ScreenManager.Editor.asmdef',
     'Utilities/Core.Utilities.asmdef'
 )
 $testAssemblyPaths = @('Tests/EditMode/Core.Tests.EditMode.asmdef', 'Tests/Audio/Core.Audio.Tests.asmdef')
-$editorAssemblyPath = 'FolderStructureGenerator/Editor/FolderStructureGenerator.Editor.asmdef'
 $withTestables = $manifest.testables -ccontains $coreName
 $actualPaths = @(Get-ChildItem -LiteralPath $corePackage.resolvedPath -Filter '*.asmdef' -File -Recurse |
     ForEach-Object { [IO.Path]::GetRelativePath($corePackage.resolvedPath, $_.FullName).Replace('\', '/') } |
@@ -202,7 +202,7 @@ foreach ($target in 'editor', 'player') {
     $expectedPaths = @($assemblyPaths | Where-Object {
         ($WithAudio -or $_ -cnotlike '*/Core.Audio.*') -and
         ($_ -cnotin $testAssemblyPaths -or ($target -eq 'editor' -and $withTestables)) -and
-        ($_ -cne $editorAssemblyPath -or $target -eq 'editor')
+        ($_ -cnotlike '*.Editor.asmdef' -or $target -eq 'editor')
     })
     $expectedNames = @($expectedPaths | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
     $expectedAssetPaths = @($expectedPaths | ForEach-Object { "Packages/$coreName/$_" })

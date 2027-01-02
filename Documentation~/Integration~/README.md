@@ -2,7 +2,7 @@
 
 [IGC-5 и задачи миграции](../backlog/README.md#порядок-реализации) · [План C05–C10](../PLAN.md)
 
-[Покупка](#проверка-импортированного-примера-покупки) · [Экономика](#проверка-примера-экономики) · [Навигация](#проверка-примера-навигации)
+[Покупка](#проверка-импортированного-примера-покупки) · [Экономика](#проверка-примера-экономики) · [Навигация](#проверка-примера-навигации) · [Сервисы](#проверка-примера-сервисов) · [Устройства](#проверка-тактильного-отклика-на-устройстве)
 
 ## Чистый проект на Unity 6000.7.1f1
 
@@ -57,7 +57,7 @@ if ($LASTEXITCODE -ne 0) { throw "Ошибка сборки Player: $player" }
 
 Сохраните `editmode.xml` и `editmode.log`. Режим `-TestResults` сравнивает регистрозависимые полные имена в XML, включая параметры `[TestCase]`. Все ожидаемые случаи должны завершиться со статусом `Passed`. Пропущенные, лишние и повторные имена приводят к ошибке.
 
-- Для текущего checkout оставьте `$core = @{}` и `$caseOptions = @{}`. По умолчанию скрипт сверяет 165 случаев из [текущего списка Edit Mode](current-editmode.txt).
+- Для текущего checkout оставьте `$core = @{}` и `$caseOptions = @{}`. По умолчанию скрипт сверяет полные имена из [текущего списка Edit Mode](current-editmode.txt).
 
 Для повторной проверки готового XML текущего checkout используйте ту же команду сверки.
 
@@ -66,13 +66,13 @@ if ($LASTEXITCODE -ne 0) { throw "Ошибка сборки Player: $player" }
 & $verify -TestResults "$withTests\editmode.xml"
 ```
 
-Для другого кандидата, в том числе подключённого через `-CorePath`, укажите его полный список в `$caseOptions = @{ ExpectedCases = 'D:\Work\CoreCandidate\expected-editmode.txt' }` или передайте путь напрямую в `-ExpectedCases`. Явно переданный файл целиком заменяет список по умолчанию. Укажите по одному полному имени NUnit на строку. Для сопоставления сценариев используйте [матрицу исходного покрытия](#исходное-покрытие-edit-mode).
+Для другого кандидата с тем же графом, в том числе подключённого через `-CorePath`, укажите его полный список в `$caseOptions = @{ ExpectedCases = 'D:\Work\CoreCandidate\expected-editmode.txt' }` или передайте путь напрямую в `-ExpectedCases`. Явно переданный файл целиком заменяет список по умолчанию. Укажите по одному полному имени NUnit на строку. Если граф отличается, возьмите генератор и валидатор из проверяемой ревизии. Для сопоставления сценариев используйте [матрицу исходного покрытия](#исходное-покрытие-edit-mode).
 
 `BuildPlayer` собирает контент Addressables и Windows Player. Результат сборки записывается в `Artifacts/player-build.txt`, исполняемый файл находится в `Artifacts/Player/CoreIntegration.exe`. Сохраните `player.log` и отчёт сборки.
 
 ### Повтор трёх проверок навигации с графикой
 
-Эти три случая входят в основной набор из 165 случаев. Для отдельной проверки отрисовки повторите их в `-batchmode` с графикой.
+Эти три случая входят в основной набор. Для отдельной проверки отрисовки повторите их в `-batchmode` с графикой.
 
 ```powershell
 $project = $withTests
@@ -138,9 +138,86 @@ if ($LASTEXITCODE -ne 0) { throw "Ошибка Edit Mode примера в $proj
 
 После импорта запускайте оба набора через **Window → General → Test Runner → EditMode**. Сборка `IkarGames.Samples.Economy.Tests` проверяет восстановление очереди, отказ повторной выдачи и повтор записи после ошибки. Для `IkarGames.Samples.Navigation.Tests` откройте одну сохранённую сцену и запустите тесты с графикой. Навигационный набор проверяет повторный Setup и проходит цикл открытия и отмены в Play Mode. [Тесты экономики](../../Samples~/Economy/Tests/EconomyProfileTests.cs) · [Тесты навигации](../../Samples~/Navigation/Tests/NavigationDemoTests.cs)
 
+## Проверка примера сервисов
+
+Используйте `$withTests` из основного прогона без Audio и создайте отдельный проект `$withAudio`. `-WithAudio` добавляет `com.unity.modules.audio` версии `1.0.0`. Для графа с Audio передайте этот флаг и валидатору. Пример рассчитан на модульную ревизию IGC-17. Для воспроизведения передачи WA-148 возьмите скрипты и списки из соответствующей ревизии. [Ревизии IGC-17](IGC-17.md)
+
+```powershell
+$gate = "$HOME/.codex/tools/unity-editor-gate/unity-editor-gate.ps1"
+$withAudio = [IO.Path]::GetFullPath((Join-Path $env:TEMP "IkarGamesCore-audio-$runId"))
+& $newProject -ProjectPath $withAudio @plugins @core -WithTestables -WithAudio
+& $gate run --project $withAudio '--' $unity -projectPath $withAudio -batchmode -nographics -buildTarget Win64 -quit `
+    -executeMethod CoreIntegrationChecks.VerifyImport -logFile "$withAudio\import.log" |
+    Out-Host
+if ($LASTEXITCODE -ne 0) { throw "Ошибка импорта Audio: $withAudio" }
+& $verify -ProjectPath $withAudio -WithAudio
+
+& $gate run --project $withAudio '--' $unity -projectPath $withAudio -batchmode -nographics -buildTarget Win64 -runTests `
+    -testPlatform EditMode -assemblyNames Core.Audio.Tests `
+    -testResults "$withAudio\audio-editmode.xml" -logFile "$withAudio\audio-editmode.log" |
+    Out-Host
+if ($LASTEXITCODE -ne 0) { throw "Ошибка Edit Mode Audio: $withAudio" }
+& $verify -TestResults "$withAudio\audio-editmode.xml" -ExpectedCases (Join-Path $integration 'audio-editmode.txt')
+
+& $gate run --project $withAudio '--' $unity -projectPath $withAudio -batchmode -nographics -buildTarget Win64 -quit `
+    -executeMethod CoreIntegrationChecks.BuildPlayer -logFile "$withAudio\player.log" |
+    Out-Host
+if ($LASTEXITCODE -ne 0) { throw "Ошибка сборки Player с Audio: $withAudio" }
+```
+
+`VerifyImport` подготавливает сцену `Assets/WorkshopLoft.unity` с адресом `workshop/loft` для обоих проектов. Импортируйте **Services in Play Mode** через **Window → Package Manager → IkarGames Core → Samples** в каждом проекте. Для пакетного запуска можно скопировать `Samples~/Services` из каталога Core, зарегистрированного Unity. Выберите один способ импорта на проект. Закройте открытый Editor перед пакетным прогоном.
+
+```powershell
+# Пакетный импорт в новые проекты после VerifyImport
+foreach ($project in @($withTests, $withAudio)) {
+    $resolvedCore = (Import-Csv -LiteralPath "$project\Artifacts\registered-packages.tsv" -Delimiter ([char]9) |
+        Where-Object name -CEQ 'com.ikargames.core').resolvedPath
+    Copy-Item -LiteralPath (Join-Path $resolvedCore 'Samples~/Services') `
+        -Destination (Join-Path $project 'Assets/WorkshopServices') -Recurse
+}
+```
+
+Запускайте Play Mode с графикой. В обоих проектах `IkarGames.Samples.Services.Tests` проверяет два случая. Первый создаёт панель UI Toolkit, проверяет два обработчика после повторной привязки, снятие при отсоединении дерева, отдельный тактильный канал и `Dispose`. Второй загружает сцену аддитивно, активирует её, повторяет запрос, выгружает, загружает снова и закрывает загрузчик. `IkarGames.Samples.Services.Audio.Tests` в проекте с Audio проверяет звук без вибрации и оба канала вместе, переход между темами при `timeScale = 0` и освобождение источников и клипов. Editor-тест считает вызовы тактильного обработчика. Физический отклик проверяется в отдельном Player. [Пример сервисов](../../Samples~/Services/WorkshopServicesTests.cs) · [Пример Audio](../../Samples~/Services/Audio/WorkshopAudioTests.cs)
+
+```powershell
+function Test-ServiceSample($project, $assembly, $caseList) {
+    $report = Join-Path $project ($assembly + '.xml')
+    & $gate run --project $project '--' $unity -projectPath $project -batchmode -buildTarget Win64 -runTests `
+        -testPlatform PlayMode -assemblyNames $assembly `
+        -testResults $report -logFile (Join-Path $project ($assembly + '.log')) |
+        Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Ошибка Play Mode $assembly в $project" }
+    & $verify -TestResults $report -ExpectedCases (Join-Path $integration $caseList)
+}
+
+Test-ServiceSample $withTests 'IkarGames.Samples.Services.Tests' 'services-playmode.txt'
+Test-ServiceSample $withAudio 'IkarGames.Samples.Services.Tests' 'services-playmode.txt'
+Test-ServiceSample $withAudio 'IkarGames.Samples.Services.Audio.Tests' 'services-audio-playmode.txt'
+```
+
+Сохраните логи, XML и отчёты графа и сборки. Списки ожидаемых имён содержат [11 случаев Audio Edit Mode](audio-editmode.txt), [2 случая Services Play Mode](services-playmode.txt) и [1 случай Services Audio Play Mode](services-audio-playmode.txt). Валидатор сравнивает полные имена и статус `Passed` каждого случая по отдельному XML.
+
+## Проверка тактильного отклика на устройстве
+
+Для каждого целевого устройства создайте отдельный чистый проект. `-WithHapticsProbe` добавляет Android JNI для адаптера, IMGUI для четырёх кнопок проверки и скрипт `HapticsProbe`. Выберите установку Unity 6000.7.1f1 с Android Build Support и SDK, NDK и JDK для Android или с iOS Build Support для экспорта Xcode. Итоговая сборка и подпись iOS для установки на устройство выполняются в Xcode на macOS. [Код проверки](HapticsProbe.cs.txt)
+
+```powershell
+$gate = "$HOME/.codex/tools/unity-editor-gate/unity-editor-gate.ps1"
+foreach ($target in @('Android', 'iOS')) {
+    $project = [IO.Path]::GetFullPath((Join-Path $env:TEMP "IkarGamesCore-haptics-$target-$runId"))
+    & $newProject -ProjectPath $project @plugins @core -WithHapticsProbe
+    & $gate run --project $project '--' $unity -projectPath $project -batchmode -nographics -buildTarget $target -quit `
+        -executeMethod CoreIntegrationChecks.BuildHapticsProbe -logFile "$project\haptics-build.log" |
+        Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Ошибка сборки Haptics Probe для $target" }
+}
+```
+
+Для Android установите `Artifacts/Android/Probe.apk`. Для iOS соберите и запустите `Artifacts/iOS/Unity-iPhone.xcodeproj` на устройстве. При запуске импульса нет. Нажмите по одному разу **Selection**, **Impact**, **Success** и **Error** и запишите отклик каждой кнопки, модель устройства и версию ОС. Для Android проверьте сигналы на API 30 и выше и запасные сигналы на поддерживаемом устройстве с более ранним API. Сохраните `haptics-build.log` и `Artifacts/Android-build.txt` или `Artifacts/iOS-build.txt`. Отчёт Unity подтверждает сборку APK или экспорт Xcode, ощущаемый отклик фиксируется отдельной проверкой на устройстве.
+
 ## Модульный граф текущей ветки
 
-Проверка Unity и `Test-Integration.ps1 -ProjectPath` сопоставляют все пути asmdef в установленном пакете с полным профилем. У v2 пять определений. У модульной ветки 22 определения, включая 10 доменных и 9 Unity-сборок Core, две сборки генератора папок и одну тестовую. Сборки из `Samples~` входят в проект потребителя после импорта каждого примера. Тестовая сборка `IkarGames.Samples.ShopPurchase.Tests` проверяется отдельно. К модульному профилю относится любой пакет с путями сверх списка v2. Лишние или недостающие определения приводят к ошибке. [Список модулей](../../README.md#assembly-references)
+Проверка Unity и `Test-Integration.ps1 -ProjectPath` сопоставляют все пути asmdef в установленном пакете с полным профилем. У v2 пять определений. В текущем checkout 25 определений, включая 10 доменных, 10 Unity-сборок Core, `Core.ScreenManager.Editor`, две сборки генератора папок и две тестовые. В число 25 входят условные `Core.Audio` и `Core.Audio.Tests`, даже если Audio отключён. Графы компиляции включают их только при наличии Audio, а тестовая сборка дополнительно требует `testables`. Сборки из `Samples~` входят в проект потребителя после импорта каждого примера. Лишние или недостающие определения приводят к ошибке. [Список модулей](../../README.md#assembly-references)
 
 `VerifyImport` проверяет графы Editor и Player, наличие собранных DLL в Editor и отсутствие ссылок доменных модулей на движок и сборки вне домена. `Test-Integration.ps1 -ProjectPath` сверяет входящие в пакет asmdef, их прямые ссылки и явные DLL с выгрузкой Unity. Сборки только для Editor и `Core.Tests.EditMode` отсутствуют в графе Player. `Core.ScreenManager` напрямую ссылается на `Core.ResourceLoader` и `Unity.Addressables`. [Сборка экранов](../../ScreenManager/Core.ScreenManager.asmdef)
 

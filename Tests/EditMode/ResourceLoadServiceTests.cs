@@ -110,6 +110,131 @@ namespace Core.Tests.EditMode
         }
 
         [UnityTest]
+        public IEnumerator EndingParentOnBackgroundThreadCancelsChildLoadAndKeepsIndependentOwner()
+        {
+            using var service = new ResourcesLoadService();
+            using var parent = new Lifetime();
+            using var child = Lifetime.CreateChild(parent);
+            using var independent = new Lifetime();
+            var childLoad = service.LoadAsync<string>(_key, child);
+            var independentLoad = service.LoadAsync<string>(_key, independent);
+            var ended = child.WaitForEnd();
+            Assert.That(child.IsOngoing, Is.True);
+            Assert.That(ended.Status, Is.EqualTo(UniTaskStatus.Pending));
+
+            var timeout = TimeSpan.FromSeconds(5);
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            var disposeParent = Task.Run(parent.Dispose);
+            while (!disposeParent.IsCompleted && elapsed.Elapsed < timeout)
+                yield return null;
+
+            Assert.That(disposeParent.IsCompletedSuccessfully, Is.True, $"Disposal task status: {disposeParent.Status}");
+            for (var frame = 0; frame < 30 && ended.Status == UniTaskStatus.Pending; frame++)
+                yield return null;
+
+            Assert.That(ended.Status, Is.EqualTo(UniTaskStatus.Succeeded));
+            ended.GetAwaiter().GetResult();
+            Assert.That(child.IsOngoing, Is.False);
+            Assert.That(child.CancellationToken.IsCancellationRequested, Is.True);
+            Assert.Catch<OperationCanceledException>(() => childLoad.GetAwaiter().GetResult());
+            Assert.That(independent.IsOngoing, Is.True);
+            Assert.That(independentLoad.Status, Is.EqualTo(UniTaskStatus.Pending));
+
+            _provider.Pending.Complete("Ready", true, null);
+            yield return WaitForCompletion(independentLoad);
+            Assert.That(independentLoad.GetAwaiter().GetResult(), Is.EqualTo("Ready"));
+            Assert.That(_provider.Releases, Is.Zero);
+        }
+
+        [Test]
+        public void DisposingChildTwiceLeavesParentAndSiblingOngoing()
+        {
+            using var parent = new Lifetime();
+            using var child = Lifetime.CreateChild(parent);
+            using var sibling = Lifetime.CreateChild(parent);
+            var cancellations = 0;
+            using var registration = child.CancellationToken.Register(() => cancellations++);
+
+            child.Dispose();
+            child.Dispose();
+
+            Assert.That(cancellations, Is.EqualTo(1));
+            Assert.That(child.IsOngoing, Is.False);
+            Assert.That(child.WaitForEnd().Status, Is.EqualTo(UniTaskStatus.Succeeded));
+            Assert.That(parent.IsOngoing, Is.True);
+            Assert.That(parent.CancellationToken.IsCancellationRequested, Is.False);
+            Assert.That(sibling.IsOngoing, Is.True);
+
+            parent.Dispose();
+            Assert.That(cancellations, Is.EqualTo(1));
+            Assert.That(sibling.IsOngoing, Is.False);
+            using var lateChild = Lifetime.CreateChild(parent);
+            Assert.That(lateChild.IsOngoing, Is.False);
+            Assert.That(lateChild.CancellationToken.IsCancellationRequested, Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator WaitForEndAndResourceReleaseWaitForCancellationCallbacks()
+        {
+            using var service = new ResourcesLoadService();
+            using var lifetime = new Lifetime();
+            var load = service.LoadAsync<string>(_key, lifetime);
+            _provider.Pending.Complete("Ready", true, null);
+            yield return WaitForCompletion(load);
+            Assert.That(load.GetAwaiter().GetResult(), Is.EqualTo("Ready"));
+
+            var callbackEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseCallback = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var registration = lifetime.CancellationToken.Register(() =>
+            {
+                callbackEntered.TrySetResult(true);
+                releaseCallback.Task.GetAwaiter().GetResult();
+            });
+            var earlyWaiter = lifetime.WaitForEnd();
+            var dispose = Task.Run(lifetime.Dispose);
+            var lateWaiter = UniTask.CompletedTask;
+            var timeout = TimeSpan.FromSeconds(5);
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                while (!callbackEntered.Task.IsCompleted && elapsed.Elapsed < timeout)
+                    yield return null;
+
+                Assert.That(callbackEntered.Task.IsCompleted, Is.True);
+                Assert.That(lifetime.IsOngoing, Is.False);
+                lateWaiter = lifetime.WaitForEnd();
+                Assert.Catch<OperationCanceledException>(() => service.LoadAsync<string>(_key, lifetime).GetAwaiter().GetResult());
+                Assert.That(_provider.Loads, Is.EqualTo(1));
+
+                yield return null;
+                yield return null;
+                Assert.That(earlyWaiter.Status, Is.EqualTo(UniTaskStatus.Pending));
+                Assert.That(lateWaiter.Status, Is.EqualTo(UniTaskStatus.Pending));
+                Assert.That(_provider.Releases, Is.Zero);
+            }
+            finally
+            {
+                releaseCallback.TrySetResult(true);
+            }
+
+            elapsed.Restart();
+            while ((!dispose.IsCompleted || earlyWaiter.Status == UniTaskStatus.Pending ||
+                    lateWaiter.Status == UniTaskStatus.Pending || _provider.Releases == 0) && elapsed.Elapsed < timeout)
+                yield return null;
+
+            Assert.That(dispose.IsCompletedSuccessfully, Is.True);
+            Assert.That(earlyWaiter.Status, Is.EqualTo(UniTaskStatus.Succeeded));
+            Assert.That(lateWaiter.Status, Is.EqualTo(UniTaskStatus.Succeeded));
+            earlyWaiter.GetAwaiter().GetResult();
+            lateWaiter.GetAwaiter().GetResult();
+            Assert.That(_provider.Releases, Is.EqualTo(1));
+
+            lifetime.Dispose();
+            service.Dispose();
+            Assert.That(_provider.Releases, Is.EqualTo(1));
+        }
+
+        [UnityTest]
         public IEnumerator FailedLoadCanBeRetriedBySameLifetime()
         {
             using var service = new ResourcesLoadService();

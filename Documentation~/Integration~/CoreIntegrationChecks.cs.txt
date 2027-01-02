@@ -48,6 +48,7 @@ public static class CoreIntegrationChecks
         "ResourceLoader/Core.ResourceLoader.asmdef",
         "Saves/Core.Saves.Unity.asmdef",
         "ScreenManager/Core.ScreenManager.asmdef",
+        "ScreenManager/Editor/Core.ScreenManager.Editor.asmdef",
         "Utilities/Core.Utilities.asmdef"
     };
 

@@ -2,7 +2,7 @@
 
 `com.ikargames.core` provides shared gameplay services and Unity integrations. The package includes domain APIs for currencies, inventory, purchases, rewards, JSON saves, effects, and modifiers, alongside Unity modules for Zenject, Addressables, resource lifetimes, and screens. The package targets Unity `6000.7.1f1`.
 
-[Install](#install) · [Upgrade from v2](#upgrade-from-v2) · [Resources and pools](#addressable-resources-and-pools) · [Purchase button](#ui-toolkit-purchase-sample) · [Economy and Rewards](#economy-and-rewards-sample) · [UI Toolkit Navigation](#ui-toolkit-navigation-sample)
+[Install](#install) · [Upgrade from v2](#upgrade-from-v2) · [Reusable services](Documentation~/Services.md) · [Resources and pools](#addressable-resources-and-pools) · [Purchase button](#ui-toolkit-purchase-sample) · [Economy and Rewards](#economy-and-rewards-sample) · [UI Toolkit Navigation](#ui-toolkit-navigation-sample)
 
 ## Install
 
@@ -37,6 +37,8 @@ With the registry in place, you can also use **Package Manager → Add package f
 | Unity Package Manager | `com.unity.addressables`, `com.unity.nuget.newtonsoft-json` | `4.2.0`, `3.2.2` |
 | Unity built-in module | `com.unity.modules.uielements` | `1.0.0` |
 | Consumer project | Extenject | `9.2.0`, with `Zenject` and `Zenject-usage.dll`, without `ZEN_SIGNALS_ADD_UNIRX` |
+| Consumer project, for audio | `com.unity.modules.audio` | `1.0.0` |
+| Consumer project, for Android haptics | `com.unity.modules.androidjni` | `1.0.0` |
 | Consumer project, for tests | `com.unity.test-framework` | `1.9.0` |
 
 The current checkout drops UGUI/TMP, UniRx, DOTween, Audio, Physics 2D, and UnityWebRequestWWW from the Core installation requirements. Consumers can install dependencies their own code uses. Projects using purchases or rewards supply handlers for their resource kinds. Supply JSON converters for custom saved item types as needed. [Clean integration project](Documentation~/Integration~/README.md)
@@ -76,7 +78,7 @@ The following API and assembly layout describe the current checkout. Projects th
 | `BuyButton` | Use a UI Toolkit `Button` and the confirmation and result flow in the [purchase sample](#ui-toolkit-purchase-sample). |
 | `SimpleToggle`, `SimpleToggleGroup` | Use `Toggle` for multiple selection or `RadioButtonGroup` for single selection. Keep stable IDs, selection and deselection rules in the owning presenter. Handle value changes, use `SetValueWithoutNotify` when rendering and unregister callbacks on teardown. |
 | `CurrencyTMPIconHelper.IconById` | Map each currency ID to your project's sprite and render it in a UI Toolkit `Image`. |
-| `UnityExtensions.SetAlpha(Image)`, `UnityExtensions.DOCounter` | Use `style.opacity` for UI Toolkit opacity. For a counter, animate a project-owned numeric value and assign the formatted text to a `Label`; keep any animation dependency in the project. |
+| `UnityExtensions.SetAlpha(Image)`, `UnityExtensions.DOCounter` | Use `style.opacity` for UI Toolkit opacity. For a counter, animate a project-owned numeric value and assign the formatted text to a `Label`. Keep any animation dependency in the project. |
 | `TweenExtensions.PlayUntilFinished` | Move playback and waiting into the consumer, using the owner's cancellation token and `Kill` in `finally` when retaining DOTween. |
 | v2 constructors for `Currency`, `CurrenciesController`, `EffectSystem`, `ModifierSystem<TStat>`, `ProjectInitializer`, `ScreenManager` | Pass the shared `IEventBus` when constructing these owners directly. For a manager the constructor now takes `IResourceLoadService` and `IEventBus`. |
 
@@ -97,9 +99,9 @@ Keep `Core` if you use the shared Unity installer. Add direct assembly reference
 | [Core.EffectSystem](Domain/EffectSystem/Core.EffectSystem.asmdef) | [Core.Utilities](Utilities/Core.Utilities.asmdef) |
 | [Core.ModifierSystem](Domain/ModifierSystem/Core.ModifierSystem.asmdef) | |
 
-Install Zenject for modules that use its runtime assembly. The current checkout has 22 package assembly definitions. Sample assemblies become available after their own import. `ChoiceReward` keeps its `Core.Rewards` namespace and now lives in `Core.Resources`. Add a direct reference to that assembly wherever you construct or deserialise it.
+Install Zenject for modules that use its runtime assembly. The current checkout has 25 package assembly definitions. Sample assemblies become available after their own import. `ChoiceReward` keeps its `Core.Rewards` namespace and now lives in `Core.Resources`. Add a direct reference to that assembly wherever you construct or deserialise it.
 
-The separate tool and test assemblies are [FolderStructureGenerator](FolderStructureGenerator/FolderStructureGenerator.asmdef), [FolderStructureGenerator.Editor](FolderStructureGenerator/Editor/FolderStructureGenerator.Editor.asmdef), and [Core.Tests.EditMode](Tests/EditMode/Core.Tests.EditMode.asmdef).
+The optional [Core.Audio](Audio/Core.Audio.asmdef) runtime assembly and its [Core.Audio.Tests](Tests/Audio/Core.Audio.Tests.asmdef) Edit Mode assembly require the Unity Audio module. The separate tool and test assemblies are [FolderStructureGenerator](FolderStructureGenerator/FolderStructureGenerator.asmdef), [FolderStructureGenerator.Editor](FolderStructureGenerator/Editor/FolderStructureGenerator.Editor.asmdef), [Core.ScreenManager.Editor](ScreenManager/Editor/Core.ScreenManager.Editor.asmdef), and [Core.Tests.EditMode](Tests/EditMode/Core.Tests.EditMode.asmdef).
 
 ### Installers and owners
 
@@ -120,6 +122,12 @@ Use [CoreInstaller](CoreInstaller.cs) in `ProjectContext` for the eight included
 For a tick that needs to clean up effect contexts, use `IReadOnlyList<string> expiredIds = effects.AdvanceDurationsAndGetExpiredIds(targetId, shouldAdvance)` with an `IEffectSystemWithExpiry` in place of `AdvanceDurations` for that tick. The returned IDs identify effects that expired on that target during this tick. `EffectsChanged` is published synchronously before the method returns, so a handler can reapply an effect with the same ID. If `expiredIds.Count > 0`, clean up the consumer-owned contexts for the expired applications and preserve any replacement context for the same target and ID. `GetEffects(targetId)` returns an independent snapshot of the target's effect states.
 
 Compose `ProjectInitializer` with your phases and `ModifierSystem<TStat>` with your percent-stat predicate. Give both the same bus resolved from `ProjectContext`. The modifier system clamps calculated percent stats to `[0, 1]` even when there are no modifiers.
+
+### Reusable services
+
+Compose audio, haptics, UI Toolkit feedback and additive scene loading where your project owns their lifetime. The [services guide](Documentation~/Services.md) shows the required references, first calls and cleanup. It also covers child resource lifetimes, Editor validation rules, event-driven analytics, file diagnostics and the isolated scheduler and migration examples.
+
+Import **Services in Play Mode** from the package's **Samples** tab to exercise a UI Toolkit panel and an Addressables scene in the clean integration project. With the Audio module installed, run the separate example for audio-only and combined button feedback and a music crossfade. [Setup and test commands](Documentation~/Integration~/README.md#проверка-примера-сервисов)
 
 ### Addressable resources and pools
 
@@ -413,7 +421,7 @@ Add `"com.unity.test-framework": "1.9.0"` under `dependencies` and add `"com.ika
 
 After Unity resolves and imports the package, initialize Addressables if this is a new project with no settings. Open **Window → Asset Management → Addressables → Groups** and select **Create Addressables Settings**. The default settings are sufficient for the package tests. For automated setup, create them before the test run with `AddressableAssetSettingsDefaultObject.GetSettings(true)`.
 
-Open **Window → General → Test Runner**, select **EditMode**, and run `Core.Tests.EditMode`. The current checkout has 165 package cases. Run the imported purchase sample separately using the [sample checks](Documentation~/Integration~/README.md#проверка-импортированного-примера-покупки). [Unity project manifest](https://docs.unity3d.com/6000.0/Documentation/Manual/upm-manifestPrj.html)
+Open **Window → General → Test Runner**, select **EditMode**, and run `Core.Tests.EditMode`. With the Audio module installed, also run the 11 cases in `Core.Audio.Tests`. Use the [main case list](Documentation~/Integration~/current-editmode.txt) and [audio case list](Documentation~/Integration~/audio-editmode.txt) to check the reports. Run the imported [purchase sample](Documentation~/Integration~/README.md#проверка-импортированного-примера-покупки) and [services sample](Documentation~/Integration~/README.md#проверка-примера-сервисов) separately. [Unity project manifest](https://docs.unity3d.com/6000.0/Documentation/Manual/upm-manifestPrj.html)
 
 ## Update or roll back
 

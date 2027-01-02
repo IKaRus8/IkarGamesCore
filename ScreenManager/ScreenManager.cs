@@ -327,8 +327,14 @@ namespace Core.ScreenManager
             }
         }
 
-        private static void ValidatePrefab<T>(GameObject prefab, ScreenDefinition<T> definition) where T : IBaseScreen
+        /// <summary>Проверяет наличие компонента экрана на корне префаба и UIDocument в его иерархии.</summary>
+        /// <exception cref="ArgumentNullException">Описание экрана не задано.</exception>
+        /// <exception cref="InvalidOperationException">У префаба нет требуемого компонента или UIDocument.</exception>
+        public static void ValidatePrefab<T>(GameObject prefab, ScreenDefinition<T> definition) where T : IBaseScreen
         {
+            if (definition == null)
+                throw new ArgumentNullException(nameof(definition));
+
             if (!prefab || prefab.GetComponent<T>() is not Component view || !view)
             {
                 throw new InvalidOperationException($"Screen {definition.Id} requires {typeof(T).Name} on its root.");
