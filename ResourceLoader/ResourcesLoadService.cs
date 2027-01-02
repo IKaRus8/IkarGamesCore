@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using Core.ResourceLoader.Interfaces;
@@ -52,41 +52,47 @@ namespace Core.ResourceLoader
             return component;
         }
 
-        public async UniTask<T> LoadAndReleaseAsync<T>(string key)
+        /// <inheritdoc />
+        public UniTask<TResult> LoadAndConvertAsync<TAsset, TResult>(
+            string key, Func<TAsset, TResult> convert, CancellationToken cancellationToken = default)
+            => LoadAndConvert(key, convert, cancellationToken);
+
+        /// <inheritdoc />
+        public UniTask<TResult> LoadAndConvertAsync<TAsset, TResult>(
+            AssetReference assetReference, Func<TAsset, TResult> convert, CancellationToken cancellationToken = default)
+            => LoadAndConvert(assetReference, convert, cancellationToken);
+
+        private async UniTask<TResult> LoadAndConvert<TAsset, TResult>(
+            object key, Func<TAsset, TResult> convert, CancellationToken cancellationToken)
         {
-            EnsureCanLoad(nameof(LoadAndReleaseAsync));
+            await UniTask.SwitchToMainThread(cancellationToken);
+            EnsureCanLoad(nameof(LoadAndConvertAsync));
+            if (convert == null)
+            {
+                throw new ArgumentNullException(nameof(convert));
+            }
 
-            var handle = Addressables.LoadAssetAsync<T>(key);
-
+            var handle = Addressables.LoadAssetAsync<TAsset>(key);
             try
             {
-                return await handle.ToUniTask();
+                if (!handle.IsDone)
+                {
+                    // Ожидание на главном потоке не подписывается на позднее завершение операции при отмене.
+                    await UniTask.WaitUntil(handle, static operation => operation.IsDone, cancellationToken: cancellationToken);
+                }
+
+                var asset = await handle.ToUniTask(cancellationToken: cancellationToken);
+                var result = convert(asset);
+                if (result is UnityEngine.Object)
+                {
+                    throw new InvalidOperationException("LoadAndConvertAsync must return independent data. Use LoadAsync for Unity objects.");
+                }
+
+                return result;
             }
             finally
             {
-                if (handle.IsValid())
-                {
-                    Addressables.Release(handle);
-                }
-            }
-        }
-
-        public async UniTask<T> LoadAndReleaseAsync<T>(AssetReference assetReference)
-        {
-            EnsureCanLoad(nameof(LoadAndReleaseAsync));
-
-            var handle = Addressables.LoadAssetAsync<T>(assetReference);
-
-            try
-            {
-                return await handle.ToUniTask();
-            }
-            finally
-            {
-                if (handle.IsValid())
-                {
-                    Addressables.Release(handle);
-                }
+                Addressables.Release(handle);
             }
         }
 
