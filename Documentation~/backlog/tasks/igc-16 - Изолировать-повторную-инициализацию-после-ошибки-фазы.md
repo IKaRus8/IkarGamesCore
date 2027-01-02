@@ -4,12 +4,13 @@ title: Изолировать повторную инициализацию по
 status: Review
 assignee: []
 created_date: '2026-12-30T14:07:00Z'
-updated_date: '2027-01-02T14:36:00Z'
+updated_date: '2027-01-02T14:38:00Z'
 labels: []
 dependencies:
   - IGC-6
 references:
   - Initialization/ProjectInitializer.cs
+  - https://github.com/IKaRus8/IkarGamesCore/pull/10
 documentation:
   - Documentation~/PLAN.md
 priority: low
