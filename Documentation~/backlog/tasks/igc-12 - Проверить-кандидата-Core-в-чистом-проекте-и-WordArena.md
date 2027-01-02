@@ -4,13 +4,14 @@ title: Проверить кандидата Core в чистом проекте
 status: In Progress
 assignee: []
 created_date: '2026-12-30T14:07:00Z'
-updated_date: '2027-01-02T10:14:00Z'
+updated_date: '2027-01-02T10:34:00Z'
 labels: []
 dependencies:
   - IGC-11
 references:
   - package.json
   - Tests/EditMode
+  - https://github.com/IKaRus8/IkarGamesCore/pull/6
 documentation:
   - Documentation~/PLAN.md
   - Documentation~/Integration~/IGC-12.md
