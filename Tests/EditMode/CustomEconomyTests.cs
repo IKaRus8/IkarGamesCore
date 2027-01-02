@@ -83,6 +83,7 @@ namespace Core.Tests.EditMode
                     Assert.That((reward.Reward.Type, reward.Reward.Id, reward.Reward.Amount),
                         Is.EqualTo((ToolType, ToolId, 2f)));
                     Assert.That(rewards.TryClaimReward(claimId), Is.True);
+                    Assert.That(item.Amount, Is.EqualTo(1));
                     Assert.That(rewards.TryClaimReward(claimId), Is.False);
                 }
 
@@ -97,6 +98,63 @@ namespace Core.Tests.EditMode
             {
                 Directory.Delete(directory, recursive: true);
             }
+        }
+
+        [Test]
+        public void ToolClaimPreservesBothEntriesOnTypeConflictAndSucceedsOnceAfterTheIdIsFreed()
+        {
+            var saves = new MemorySaveService();
+            var inventory = new InventoryStore(saves);
+            var pending = new PendingRewardService(inventory, saves);
+            var rewards = new RewardService(new List<IRewardHandler> { new ToolHandler(inventory) }, pending, saves);
+            var blocker = new OtherToolItem(ToolId);
+            inventory.Set(blocker);
+            var claimId = pending.Add(Tool(2), "purchase");
+            Assert.That(pending.TryGet(claimId, out var queued), Is.True);
+            saves.Writes.Clear();
+
+            Assert.That(rewards.TryClaimReward(claimId), Is.False);
+            Assert.That(inventory.Items[ToolId], Is.SameAs(blocker));
+            Assert.That(pending.TryGet(claimId, out var retained), Is.True);
+            Assert.That(retained, Is.SameAs(queued));
+            Assert.That(saves.Writes, Is.Empty);
+
+            Assert.That(inventory.TryConsume(ToolId), Is.True);
+            Assert.That(rewards.TryClaimReward(claimId), Is.True);
+            Assert.That(rewards.TryClaimReward(claimId), Is.False);
+            Assert.That(pending.TryGet(claimId, out _), Is.False);
+            Assert.That(inventory.TryGet<ToolItem>(ToolId, out var granted), Is.True);
+            Assert.That(granted.Amount, Is.EqualTo(2));
+        }
+
+        [TestCase(int.MaxValue - 2, true, int.MaxValue)]
+        [TestCase(int.MaxValue - 1, false, int.MaxValue - 1)]
+        public void ToolClaimChecksThatTheUpdatedStackFitsAnInt(int initialAmount, bool claimed, int expectedAmount)
+        {
+            var saves = new MemorySaveService();
+            var inventory = new InventoryStore(saves);
+            var pending = new PendingRewardService(inventory, saves);
+            var rewards = new RewardService(new List<IRewardHandler> { new ToolHandler(inventory) }, pending, saves);
+            inventory.Set(new ToolItem(ToolId, initialAmount));
+            var claimId = pending.Add(Tool(2), "purchase");
+
+            Assert.That(rewards.TryClaimReward(claimId), Is.EqualTo(claimed));
+            Assert.That(inventory.TryGet<ToolItem>(ToolId, out var item), Is.True);
+            Assert.That(item.Amount, Is.EqualTo(expectedAmount));
+            Assert.That(pending.TryGet(claimId, out _), Is.EqualTo(!claimed));
+        }
+
+        [Test]
+        public void PendingRewardAddReturnsNullAndDoesNotFlushWhenInventoryRefusesTheEntry()
+        {
+            var saves = new MemorySaveService();
+            var inventory = new RefusingInventory(saves);
+            var pending = new PendingRewardService(inventory, saves);
+
+            Assert.That(pending.Add(Tool(2), "purchase"), Is.Null);
+            Assert.That(inventory.Items, Is.Empty);
+            Assert.That(saves.Writes, Is.Empty);
+            Assert.That(saves.FlushCount, Is.Zero);
         }
 
         [Test]
@@ -773,9 +831,9 @@ namespace Core.Tests.EditMode
 
         private sealed class ToolHandler : IPurchaseCostHandler, IRewardHandler
         {
-            private readonly IInventory _inventory;
+            private readonly IInventoryWithTrySet _inventory;
 
-            public ToolHandler(IInventory inventory) => _inventory = inventory;
+            public ToolHandler(IInventoryWithTrySet inventory) => _inventory = inventory;
             public IEnumerable<string> SupportedTypes { get; } = new[] { ToolType };
             public int ResolveCalls { get; private set; }
 
@@ -793,9 +851,12 @@ namespace Core.Tests.EditMode
 
             public bool TryApplyReward(IResourceModel reward)
             {
+                if (!IsValidCost(reward))
+                    return false;
+
                 var current = _inventory.TryGet<ToolItem>(reward.Id, out var item) ? item.Amount : 0;
-                _inventory.Set(new ToolItem(reward.Id, current + (int)reward.Amount));
-                return true;
+                var total = (double)current + reward.Amount;
+                return total <= int.MaxValue && _inventory.TrySet(new ToolItem(reward.Id, (int)total), out _);
             }
         }
 
@@ -803,6 +864,23 @@ namespace Core.Tests.EditMode
         {
             public ToolItem(string id, int amount) : base(id, amount) { }
             public override string Type => ToolType;
+        }
+
+        private sealed class OtherToolItem : ConsumableInventoryItem
+        {
+            public OtherToolItem(string id) : base(id) { }
+            public override string Type => "equipment.other";
+        }
+
+        private sealed class RefusingInventory : InventoryStore, IInventoryWithTrySet
+        {
+            public RefusingInventory(ISaveService saves) : base(saves) { }
+
+            bool IInventoryWithTrySet.TrySet(InventoryItem item, out InventorySetFailure reason)
+            {
+                reason = InventorySetFailure.TypeConflict;
+                return false;
+            }
         }
 
         private sealed class CompactResourceConverter : JsonConverter

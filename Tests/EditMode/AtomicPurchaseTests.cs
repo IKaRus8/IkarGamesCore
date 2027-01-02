@@ -404,6 +404,33 @@ namespace Core.Tests.EditMode
         }
 
         [Test]
+        public void RegisteredCouponPaysWithResourcePriceAndRejectsAnUnsupportedPrice()
+        {
+            const string key = "project.coupons";
+            var saves = new MemorySaveService();
+            saves.Seed(key, 3);
+            var fixture = CreatePurchase(saves,
+                new Handler("coupon", (_, _) => PurchaseSource.Project<int>(key, (balance, amount) =>
+                    (balance >= amount, balance - (int)amount))));
+            var supported = Offer(Cost("coupon", "print", 2));
+            var unsupported = new Product(supported.Id, supported.Rewards, new UnsupportedPrice());
+
+            Assert.That(fixture.Purchase.Check(unsupported).Reason, Is.EqualTo(PurchaseResultReason.UnsupportedCostType));
+            Assert.That(fixture.Purchase.Buy(unsupported).Reason, Is.EqualTo(PurchaseResultReason.UnsupportedCostType));
+            Assert.That(fixture.Purchase.Check(supported).IsSuccess, Is.True);
+            Assert.That(saves.Get<int>(key), Is.EqualTo(3));
+            Assert.That(saves.Writes, Is.Empty);
+            Assert.That(saves.FlushCount, Is.Zero);
+            Assert.That(fixture.Pending.GetPendingRewards(), Is.Empty);
+
+            var purchase = fixture.Purchase.Buy(supported);
+
+            Assert.That(purchase.IsSuccess, Is.True);
+            Assert.That(saves.Get<int>(key), Is.EqualTo(1));
+            Assert.That(fixture.Pending.GetPendingRewards().Single().Source, Is.EqualTo(purchase.TransactionId));
+        }
+
+        [Test]
         public void ProjectAliasesCalculateTheTotalOnceAgainstTheOriginalValue()
         {
             const string key = "project.coupons";
@@ -757,6 +784,8 @@ namespace Core.Tests.EditMode
             new(OfferId, new[] { Cost("reward", "gift", 2) }, new ResourcePrice(costs));
 
         private static ResourceModel Cost(string type, string id, float amount) => new(type, id, amount);
+
+        private sealed class UnsupportedPrice : IPrice { }
 
         private sealed class Handler : IPurchaseCostHandler, IRewardHandler
         {

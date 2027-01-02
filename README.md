@@ -111,7 +111,7 @@ Use [CoreInstaller](CoreInstaller.cs) in `ProjectContext` for the eight included
 | `ResourceLoaderInstaller` | Included | `IResourceLoadService`. The caller supplies an `ILifetime` for each resource use. |
 | `SavesInstaller` | Included | `ISaveService`. The project context disposes `SaveService`. |
 | `CurrenciesInstaller` | Included | `ICurrenciesController`. The controller owns wallets and their balances. |
-| `InventoryInstaller` | Included | `IInventory`. The inventory owns stored items. |
+| `InventoryInstaller` | Included | One inventory instance provides `IInventory` and `IInventoryWithTrySet` and owns the stored items. |
 | `RewardsInstaller` | Included | `IRewardService` and `IPendingRewardService`. The pending service stores the queue in the shared inventory. |
 | `ScreenManagerInstaller` | Included | `IScreenManager` and `IPopupBackdropState`. The manager owns screen instances and load lifetimes. The scene owns its `ScreensContainer`. |
 | `PurchaseInstaller` | Included | `IPurchaseService` and `PurchaseCostHandlers`. The service owns the transaction. The consumer binds cost and reward handlers. |
@@ -271,6 +271,25 @@ public bool TryApplyReward(IResourceModel reward) =>
 
 After `CurrenciesController.Dispose`, obtaining a wallet or applying a change that would give an issued wallet a different balance throws `ObjectDisposedException` before persistence or notification. An issued wallet's last accepted `Balance` remains readable. [Controller implementation](Domain/Currencies/CurrenciesController.cs)
 
+### Inventory reward writes
+
+The inventory uses `Id` as its key across all item types. An item with that ID and the same `Type` can replace the stored item. A different type with the same ID causes `TypeConflict`. Inject `Core.Inventory.Interfaces.IInventoryWithTrySet`, which extends `IInventory`, when a handler needs the write result. Zenject resolves both interfaces to the same instance through `InventoryInstaller`. [Inventory contract](Domain/Inventory/Interfaces/IInventoryWithTrySet.cs) · [Installer](Inventory/InventoryInstaller.cs)
+
+`bool TrySet(InventoryItem item, out InventorySetFailure reason)` returns `true` with `None` on success. A rejected write returns `false` with `NullItem`, `EmptyId`, `EmptyType`, or `TypeConflict` from `Core.Inventory.InventorySetFailure`. [Write results](Domain/Inventory/InventorySetFailure.cs)
+
+For a stackable tool reward whose amount the handler has validated as a positive integer, read the current amount, construct a fresh `ToolItem`, and return the write result from `IRewardHandler.TryApplyReward`. With a type conflict, the original item stays in the inventory and `TryClaimReward` returns `false`, leaving the reward pending. [Reward service](Domain/Rewards/RewardService.cs)
+
+```csharp
+// _inventory is the injected IInventoryWithTrySet.
+public bool TryApplyReward(IResourceModel reward)
+{
+    var current = _inventory.TryGet<ToolItem>(reward.Id, out var item) ? item.Amount : 0;
+    var total = (double)current + reward.Amount;
+    return total <= int.MaxValue &&
+        _inventory.TrySet(new ToolItem(reward.Id, (int)total), out _);
+}
+```
+
 ### Purchase sources
 
 Replace v2 `CanPay` and `TryPay`, or `TryReserve` from an earlier checkout, with `IPurchaseCostHandler.Resolve(string type, string id)`. Keep `IsValidCost` and `Resolve` free of balance reads and side effects so `PurchaseCostHandlers.CheckFormat(price, productId)` can validate a `ResourcePrice` during catalog loading. Use an empty `ResourcePrice` for a free purchase. [Cost handler contract](Domain/Purchase/Interfaces/IPurchaseCostHandler.cs)
@@ -299,20 +318,40 @@ public PurchaseSource Resolve(string type, string id) =>
 A custom cost can resolve to a project save key outside the reserved `save.` namespace. For example, a handler for `coupon` and `voucher` can debit one stored counter.
 
 ```csharp
-public IEnumerable<string> SupportedTypes { get; } = new[] { "coupon", "voucher" };
-public bool IsValidCost(IResourceModel cost) =>
-    cost.Amount % 1 == 0 && (double)cost.Amount <= int.MaxValue;
+public sealed class CouponCostHandler : IPurchaseCostHandler
+{
+    public IEnumerable<string> SupportedTypes { get; } = new[] { "coupon", "voucher" };
 
-public PurchaseSource Resolve(string type, string id) =>
-    PurchaseSource.Project<int>("project.coupons", SpendCoupons);
+    public bool IsValidCost(IResourceModel cost) =>
+        cost.Amount % 1 == 0 && (double)cost.Amount <= int.MaxValue;
 
-private static (bool Success, int Remaining) SpendCoupons(int balance, float amount) =>
-    (double)amount <= balance ? (true, balance - (int)amount) : (false, balance);
+    public PurchaseSource Resolve(string type, string id) =>
+        PurchaseSource.Project<int>("project.coupons", SpendCoupons);
+
+    private static (bool Success, int Remaining) SpendCoupons(int balance, float amount) =>
+        (double)amount <= balance ? (true, balance - (int)amount) : (false, balance);
+}
+
+public sealed class OtherPrice : IPrice { }
+```
+
+Pass the handler to the registry when composing it directly. With `PurchaseInstaller`, bind `CouponCostHandler` as an `IPurchaseCostHandler` in Zenject so the installed registry receives it. Registered handlers extend the resource types accepted inside `ResourcePrice`. The registry rejects other implementations of `IPrice` with `UnsupportedCostType`. [Handler registry](Domain/Purchase/PurchaseCostHandlers.cs) · [Purchase installer](Purchase/PurchaseInstaller.cs)
+
+```csharp
+var handlers = new PurchaseCostHandlers(new IPurchaseCostHandler[] { new CouponCostHandler() });
+var price = new ResourcePrice(new[] { new ResourceModel("coupon", "standard", 2) });
+
+var couponCheck = handlers.CheckFormat(price, "tool-pack");
+var otherCheck = handlers.CheckFormat(new OtherPrice(), "tool-pack");
+// couponCheck.IsSuccess is true.
+// otherCheck.Reason is PurchaseResultReason.UnsupportedCostType.
 ```
 
 Aliases of a project key must use the same value type, equal calculation delegates and equal defaults. Use a shared method for the calculation. It receives the saved value and the grouped amount and returns the proposed replacement. Return an immutable value or a copy and keep writes, direct mutations and notifications out of the calculation. [Project source tests](Tests/EditMode/AtomicPurchaseTests.cs)
 
-Core validates the original rows, resolves their actual resources, and groups aliases by source kind and resolved ID before checking availability or debiting. Each alias's format rules also apply to the combined amount when it differs from that alias's already validated amount. Wallet and inventory aliases of one source must use the same owner. For example, two cost types that charge 6 each from the same wallet require 12 and produce one debit. `ResourcePrice.Cost` is for displaying rows grouped by the original `(Type, Id)`. If any display group cannot be represented within the required precision, `Cost` returns every original row in input order. [Cost grouping](Domain/Purchase/PurchaseCostHandlers.cs) · [Display price](Domain/Purchase/ResourcePrice.cs)
+Core validates the original rows, resolves their actual resources, and groups aliases by source kind and resolved ID before checking availability or debiting. Each alias's format rules also apply to the combined amount when it differs from that alias's already validated amount. Wallet and inventory aliases of one source must use the same owner. For example, two cost types that charge 6 each from the same wallet require 12 and produce one debit. `ResourcePrice.Cost` is for displaying rows grouped by the original `(Type, Id)` using ordinal, case-sensitive comparison for both strings. A `Timber` row and a `coupon` row with the same `Id` form separate display groups. Rows need a nonblank type and ID and a finite, positive amount. If any display group cannot be represented within the required precision, `Cost` returns every original row in input order. [Cost grouping](Domain/Purchase/PurchaseCostHandlers.cs) · [Display price](Domain/Purchase/ResourcePrice.cs)
+
+`ResourceModel.Snapshot` reuses an instance whose exact runtime type is `ResourceModel`. It also reuses the sealed `ChoiceReward` instance, which snapshots its options when constructed and preserves their order. For any other `IResourceModel` implementation, including subclasses, it creates a plain `ResourceModel` with only `Type`, `Id`, and `Amount`. Extra fields from custom models are discarded. Keep any data the handler needs beyond those values in your project. [Resource snapshot](Domain/Resources/ResourceModel.cs) · [Choice options](Domain/Resources/ChoiceReward.cs)
 
 The actual wallet change must be exact for whole units. For a fractional change, the error can be at most 0.001% of the amount being credited or debited. For a purchase that amount is the total for the resolved wallet. When grouping a price, a group of whole rows must be exactly representable. A group with a fractional row can round by at most 0.001% of its smallest source row. [Currency precision](Domain/Currencies/Currency.cs) · [Price grouping](Domain/Purchase/ResourcePrice.cs)
 
