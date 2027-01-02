@@ -7,6 +7,8 @@ param(
     [string] $ZenjectPath,
     [string] $DOTweenPath,
     [switch] $WithTestables,
+    [switch] $WithAudio,
+    [switch] $WithHapticsProbe,
     [Parameter(ParameterSetName = 'Local')]
     [string] $CorePath = (Join-Path $PSScriptRoot '../..'),
     [Parameter(Mandatory, ParameterSetName = 'Git')]
@@ -81,7 +83,13 @@ $manifest = [ordered]@{
 }
 if ($DOTweenPath) {
     $manifest.scopedRegistries[0].scopes += 'com.neuecc.unirx'
+}
+if ($DOTweenPath -or $WithAudio) {
     $manifest.dependencies['com.unity.modules.audio'] = '1.0.0'
+}
+if ($WithHapticsProbe) {
+    $manifest.dependencies['com.unity.modules.androidjni'] = '1.0.0'
+    $manifest.dependencies['com.unity.modules.imgui'] = '1.0.0'
 }
 if ($WithTestables) {
     $manifest.dependencies['com.unity.test-framework'] = '1.9.0'
@@ -99,6 +107,9 @@ $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $proje
 ) | Set-Content -LiteralPath (Join-Path $project 'ProjectSettings/ProjectVersion.txt') -Encoding utf8NoBOM
 $editorTemplate = Join-Path $PSScriptRoot 'CoreIntegrationChecks.cs.txt'
 Copy-Item -LiteralPath $editorTemplate -Destination (Join-Path $project 'Assets/Editor/CoreIntegrationChecks.cs')
+if ($WithHapticsProbe) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'HapticsProbe.cs.txt') -Destination (Join-Path $project 'Assets/HapticsProbe.cs')
+}
 Copy-Plugin $zenject 'Zenject'
 if ($DOTweenPath) {
     Copy-Plugin $dotween 'DOTween'

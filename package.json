@@ -26,6 +26,11 @@
       "displayName": "UI Toolkit Navigation",
       "description": "Open a window and popup, cancel a queued request, and retry.",
       "path": "Samples~/Navigation"
+    },
+    {
+      "displayName": "Services in Play Mode",
+      "description": "Run examples for UI Toolkit feedback, optional audio and an additive Addressables scene in the integration project.",
+      "path": "Samples~/Services"
     }
   ]
 }

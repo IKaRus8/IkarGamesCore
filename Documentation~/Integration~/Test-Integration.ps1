@@ -3,6 +3,8 @@
 param(
     [Parameter(Mandatory, ParameterSetName = 'Graph')]
     [string] $ProjectPath,
+    [Parameter(ParameterSetName = 'Graph')]
+    [switch] $WithAudio,
     [Parameter(Mandatory, ParameterSetName = 'Baseline')]
     [string] $TestResults,
     [Parameter(ParameterSetName = 'Baseline')]
@@ -115,6 +117,8 @@ $v2AssemblyPaths = @(
     'Tests/EditMode/Core.Tests.EditMode.asmdef'
 )
 $modularAssemblyPaths = @(
+    'Audio/Core.Audio.asmdef',
+    'Tests/Audio/Core.Audio.Tests.asmdef',
     'Currencies/Core.Currencies.Unity.asmdef',
     'Domain/Currencies/Core.Currencies.asmdef',
     'Domain/EffectSystem/Core.EffectSystem.asmdef',
@@ -133,7 +137,7 @@ $modularAssemblyPaths = @(
     'ScreenManager/Core.ScreenManager.asmdef',
     'Utilities/Core.Utilities.asmdef'
 )
-$testAssemblyPath = 'Tests/EditMode/Core.Tests.EditMode.asmdef'
+$testAssemblyPaths = @('Tests/EditMode/Core.Tests.EditMode.asmdef', 'Tests/Audio/Core.Audio.Tests.asmdef')
 $editorAssemblyPath = 'FolderStructureGenerator/Editor/FolderStructureGenerator.Editor.asmdef'
 $withTestables = $manifest.testables -ccontains $coreName
 $actualPaths = @(Get-ChildItem -LiteralPath $corePackage.resolvedPath -Filter '*.asmdef' -File -Recurse |
@@ -151,6 +155,10 @@ if ($missingPaths.Count -gt 0 -or $unexpectedPaths.Count -gt 0) {
 
 $currentProfile = $assemblyPaths -ccontains 'Utilities/Core.Utilities.asmdef'
 if ($currentProfile) {
+    if ($WithAudio -and ($manifest.dependencies['com.unity.modules.audio'] -cne '1.0.0' -or
+        $packageManifest.dependencies.Contains('com.unity.modules.audio'))) {
+        throw 'Only the consumer should declare com.unity.modules.audio 1.0.0 for the optional audio profile.'
+    }
     foreach ($required in 'com.cysharp.unitask', 'com.unity.addressables',
         'com.unity.modules.uielements', 'com.unity.nuget.newtonsoft-json') {
         if (!$packageManifest.dependencies.Contains($required)) {
@@ -161,6 +169,7 @@ if ($currentProfile) {
     foreach ($removed in 'com.neuecc.unirx', 'com.unity.ugui', 'com.unity.textmeshpro',
         'com.demigiant.dotween', 'com.unity.modules.audio', 'com.unity.modules.physics2d',
         'com.unity.modules.unitywebrequestwww') {
+        if ($WithAudio -and $removed -ceq 'com.unity.modules.audio') { continue }
         if ($manifest.dependencies.Contains($removed) -or $packageManifest.dependencies.Contains($removed) -or
             $locked.Contains($removed) -or $registered.ContainsKey($removed)) {
             throw "The clean project includes removed dependency $removed."
@@ -191,7 +200,8 @@ foreach ($target in 'editor', 'player') {
         }
     }
     $expectedPaths = @($assemblyPaths | Where-Object {
-        ($_ -cne $testAssemblyPath -or ($target -eq 'editor' -and $withTestables)) -and
+        ($WithAudio -or $_ -cnotlike '*/Core.Audio.*') -and
+        ($_ -cnotin $testAssemblyPaths -or ($target -eq 'editor' -and $withTestables)) -and
         ($_ -cne $editorAssemblyPath -or $target -eq 'editor')
     })
     $expectedNames = @($expectedPaths | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })

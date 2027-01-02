@@ -1,10 +1,10 @@
 ---
 id: IGC-17
 title: Добавить в Core переиспользуемые сервисы для Unity-проектов
-status: Backlog
+status: In Progress
 assignee: []
 created_date: '2027-01-02T15:35:00Z'
-updated_date: '2027-01-02T15:46:00Z'
+updated_date: '2027-01-02T17:20:00Z'
 labels: []
 dependencies:
   - IGC-6

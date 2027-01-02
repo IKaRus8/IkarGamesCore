@@ -105,7 +105,7 @@ namespace Core.Tests.EditMode
                 var removedReferences = assembly.GetReferencedAssemblies()
                     .Select(reference => reference.Name)
                     .Where(name => name is "UniRx" or "UnityEngine.UI" or "Unity.TextMeshPro" or
-                        "UnityEngine.Physics2DModule" or "UnityEngine.UnityWebRequestWWWModule" or
+                        "UnityEngine.AudioModule" or "UnityEngine.Physics2DModule" or "UnityEngine.UnityWebRequestWWWModule" or
                         "DOTween" or "DOTween.Modules");
                 Assert.That(removedReferences, Is.Empty, assembly.GetName().Name);
             }

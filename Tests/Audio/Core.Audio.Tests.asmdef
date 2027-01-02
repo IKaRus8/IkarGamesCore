@@ -1,0 +1,30 @@
+{
+    "name": "Core.Audio.Tests",
+    "rootNamespace": "Core.Audio.Tests",
+    "references": [
+        "Core.Audio",
+        "Core.ResourceLoader",
+        "UniTask",
+        "UnityEditor.TestRunner",
+        "UnityEngine.TestRunner"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "IKAR_CORE_AUDIO",
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.modules.audio",
+            "expression": "1.0.0",
+            "define": "IKAR_CORE_AUDIO"
+        }
+    ]
+}

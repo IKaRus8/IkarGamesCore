@@ -1,0 +1,13 @@
+{
+    "name": "IkarGames.Samples.Services.Tests",
+    "rootNamespace": "IkarGames.Samples.Services.Tests",
+    "references": [
+        "Core.ResourceLoader",
+        "Core.Utilities",
+        "UniTask"
+    ],
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ],
+    "autoReferenced": false
+}

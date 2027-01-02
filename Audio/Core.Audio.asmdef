@@ -1,0 +1,19 @@
+{
+    "name": "Core.Audio",
+    "rootNamespace": "Core.Audio",
+    "references": [
+        "Core.ResourceLoader",
+        "UniTask"
+    ],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "IKAR_CORE_AUDIO"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.modules.audio",
+            "expression": "1.0.0",
+            "define": "IKAR_CORE_AUDIO"
+        }
+    ]
+}

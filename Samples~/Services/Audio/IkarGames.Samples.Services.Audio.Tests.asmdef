@@ -1,0 +1,24 @@
+{
+    "name": "IkarGames.Samples.Services.Audio.Tests",
+    "rootNamespace": "IkarGames.Samples.Services.Audio.Tests",
+    "references": [
+        "Core.Audio",
+        "Core.ResourceLoader",
+        "Core.Utilities",
+        "UniTask"
+    ],
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ],
+    "defineConstraints": [
+        "IKAR_CORE_AUDIO"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.modules.audio",
+            "expression": "1.0.0",
+            "define": "IKAR_CORE_AUDIO"
+        }
+    ],
+    "autoReferenced": false
+}
