@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using Core.Events.Interfaces;
 using Core.Initialization.Interfaces;
 using Core.Utilities.Tools.Logger;
@@ -11,6 +12,7 @@ namespace Core.Initialization
     {
         private readonly InitializationStep[][] _phases;
         private readonly IEventBus _eventBus;
+        private bool _isInitializing;
 
         /// <inheritdoc />
         public long AttemptId { get; private set; }
@@ -30,13 +32,33 @@ namespace Core.Initialization
         {
             await UniTask.SwitchToMainThread();
 
-            var attemptId = ++AttemptId;
-            SetProgress(attemptId, 0f);
+            if (_isInitializing)
+            {
+                throw new InvalidOperationException("Project initialization is already running.");
+            }
+
+            _isInitializing = true;
+            try
+            {
+                AttemptId++;
+                await InitializePhasesAsync();
+            }
+            finally
+            {
+                _isInitializing = false;
+            }
+        }
+
+        private async UniTask InitializePhasesAsync()
+        {
+            SetProgress(0f);
             var total = _phases.Sum(phase => phase.Length);
             var completed = 0;
 
             for (var index = 0; index < _phases.Length; index++)
             {
+                ExceptionDispatchInfo requiredFailure = null;
+                ExceptionDispatchInfo publicationFailure = null;
                 var tasks = _phases[index].Select(async entry =>
                 {
                     try
@@ -46,36 +68,55 @@ namespace Core.Initialization
                             await entry.Service.InitializeAsync();
                         }
                     }
-                    catch (Exception e) when (!entry.IsRequired)
+                    catch (Exception e) when (entry.IsRequired)
                     {
-                        CustomLogger.LogError($"❌ {entry.Service.GetType().Name} failed: {e}", this);
+                        requiredFailure ??= ExceptionDispatchInfo.Capture(e);
+                    }
+                    catch (Exception e)
+                    {
+                        try
+                        {
+                            CustomLogger.LogError($"❌ {entry.Service.GetType().Name} failed: {e}", this);
+                        }
+                        catch (Exception)
+                        {
+                            // Сбой журнала не должен прерывать инициализацию.
+                        }
                     }
                     finally
                     {
                         completed++;
-                        SetProgress(attemptId, (float)completed / total);
+                        try
+                        {
+                            SetProgress((float)completed / total);
+                        }
+                        catch (Exception e)
+                        {
+                            publicationFailure ??= ExceptionDispatchInfo.Capture(e);
+                        }
                     }
                 });
 
                 await UniTask.WhenAll(tasks);
+                (requiredFailure ?? publicationFailure)?.Throw();
 
                 CustomLogger.Log($"--- Phase {index + 1} completed ---", this);
             }
 
-            SetProgress(attemptId, 1f);
+            SetProgress(1f);
 
             CustomLogger.Log("✅ All services initialized.", this);
         }
 
-        private void SetProgress(long attemptId, float progress)
+        private void SetProgress(float progress)
         {
-            if (attemptId != AttemptId || Progress == progress)
+            if (Progress == progress)
             {
                 return;
             }
 
             Progress = progress;
-            _eventBus.Publish(new InitializationProgressChanged(attemptId, progress));
+            _eventBus.Publish(new InitializationProgressChanged(AttemptId, progress));
         }
     }
 }
