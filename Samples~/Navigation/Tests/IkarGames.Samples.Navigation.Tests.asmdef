@@ -1,0 +1,24 @@
+{
+    "name": "IkarGames.Samples.Navigation.Tests",
+    "rootNamespace": "IkarGames.Samples.Navigation.Tests",
+    "references": [
+        "Core.Domain",
+        "Core.Events",
+        "Core.ResourceLoader",
+        "Core.ScreenManager",
+        "IkarGames.Samples.Navigation",
+        "IkarGames.Samples.Navigation.Editor",
+        "UniTask",
+        "Unity.Addressables.Editor",
+        "Zenject"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ],
+    "overrideReferences": true,
+    "precompiledReferences": [],
+    "autoReferenced": false
+}

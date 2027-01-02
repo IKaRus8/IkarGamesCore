@@ -16,6 +16,16 @@
       "displayName": "UI Toolkit Purchase",
       "description": "Confirm a purchase and handle its result with UI Toolkit controls.",
       "path": "Samples~/ShopPurchase"
+    },
+    {
+      "displayName": "Economy and Rewards",
+      "description": "Make a purchase and restore a pending reward choice.",
+      "path": "Samples~/Economy"
+    },
+    {
+      "displayName": "UI Toolkit Navigation",
+      "description": "Open a window and popup, cancel a queued request, and retry.",
+      "path": "Samples~/Navigation"
     }
   ]
 }

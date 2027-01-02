@@ -1,0 +1,25 @@
+{
+    "name": "IkarGames.Samples.Economy.Tests",
+    "rootNamespace": "IkarGames.Samples.Economy.Tests",
+    "references": [
+        "Core.Currencies",
+        "Core.Domain",
+        "Core.Events",
+        "Core.Inventory",
+        "Core.Purchase",
+        "Core.ResourceLoader",
+        "Core.Resources",
+        "Core.Rewards",
+        "IkarGames.Samples.Economy",
+        "UniTask"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ],
+    "overrideReferences": true,
+    "precompiledReferences": [],
+    "autoReferenced": false
+}

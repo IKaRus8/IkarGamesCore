@@ -1,0 +1,15 @@
+{
+    "name": "IkarGames.Samples.Navigation.Editor",
+    "rootNamespace": "IkarGames.Samples.Navigation.Editor",
+    "references": [
+        "Core.ScreenManager",
+        "IkarGames.Samples.Navigation",
+        "Unity.Addressables.Editor",
+        "Zenject"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "overrideReferences": true,
+    "precompiledReferences": []
+}

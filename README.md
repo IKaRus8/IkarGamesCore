@@ -2,6 +2,8 @@
 
 `com.ikargames.core` provides shared gameplay services and Unity integrations. The package includes domain APIs for currencies, inventory, purchases, rewards, JSON saves, effects, and modifiers, alongside Unity modules for Zenject, Addressables, resource lifetimes, and screens. The package targets Unity `6000.7.1f1`.
 
+[Install](#install) · [Upgrade from v2](#upgrade-from-v2) · [Purchase button](#ui-toolkit-purchase-sample) · [Economy and Rewards](#economy-and-rewards-sample) · [UI Toolkit Navigation](#ui-toolkit-navigation-sample)
+
 ## Install
 
 Import one configured copy of Extenject 9.2.0 into the Unity project before resolving Core. Use a distribution with the `Zenject` assembly and `Zenject-usage.dll` and keep `ZEN_SIGNALS_ADD_UNIRX` disabled.
@@ -37,7 +39,7 @@ With the registry in place, you can also use **Package Manager → Add package f
 | Consumer project | Extenject | `9.2.0`, with `Zenject` and `Zenject-usage.dll`, without `ZEN_SIGNALS_ADD_UNIRX` |
 | Consumer project, for tests | `com.unity.test-framework` | `1.9.0` |
 
-The current checkout drops UGUI/TMP, UniRx, DOTween, Audio, Physics 2D, and UnityWebRequestWWW from the Core installation requirements. Consumers can install dependencies their own code uses. Projects using purchases or rewards supply handlers for their resource kinds and provide their item factory and JSON converters as needed. [Clean integration project](Documentation~/Integration~/README.md)
+The current checkout drops UGUI/TMP, UniRx, DOTween, Audio, Physics 2D, and UnityWebRequestWWW from the Core installation requirements. Consumers can install dependencies their own code uses. Projects using purchases or rewards supply handlers for their resource kinds. Supply JSON converters for custom saved item types as needed. [Clean integration project](Documentation~/Integration~/README.md)
 
 ## Published v2.0.0
 
@@ -59,7 +61,24 @@ The v2.0.0 Edit Mode example wires custom currency and inventory handlers into p
 
 ## Upgrade from v2
 
+This branch uses version `2.0.0` in its manifest. The changes below target the planned incompatible `3.0.0` release. Pin this branch by full commit SHA to distinguish it from the published `v2.0.0` tag. [Release roadmap](Documentation~/PLAN.md)
+
 The following API and assembly layout describe the current checkout. Projects that used `tween.PlayUntilFinished(token)` move tween playback and waiting into the consumer's animation code. If your project keeps DOTween, supply and configure your own copy, pass the owner's cancellation token, and call `tween.Kill()` in a `finally` block so the tween is cleaned up on completion or cancellation.
+
+| v2 API | Consumer change |
+| --- | --- |
+| `IReadOnlyValue<T>`, `ICurrency.ValueRx`, `OnProgress` | Read `Balance` and `Progress` on attachment, subscribe to typed changes, and remove `Skip(1)`. |
+| `IEffectSystem.EffectsChanged`, `IModifierSystem<TStat>.SubscribeChanged` | Subscribe by target or by entity and stat. Drive changes through the owner. The constructor of `StatModifierChanged<TStat>` is now internal. |
+| `IBaseScreen.SubscribeClose/Close`, `IScreenManager.Enqueue`, `ScreenContainerProvider` | Call `IScreenManager.Close(view)`, subscribe to `ScreenClosed`, await `EnqueueAsync` with the caller's token, and register the scene through `ScreensContainer` with `PanelSettings`. |
+| `SignalBusExtensions.SubscribeRx/TryUnsubscribeSafe` | Publish project notifications with `IEventBus.Publish<T>`. Subscribe with `ILifetime` and dispose the returned subscription for early release. |
+| `UniRxExtensions.ObserveCollectionChanged` | Read the initial collection from its owner and refresh after its typed notification for add, remove, replace or reset. |
+| `SimpleButton` | Use UI Toolkit `Button.clicked`, `text`, and `style.display` for click, label and visibility. Remove the callback when the binding ends. |
+| `BuyButton` | Use a UI Toolkit `Button` and the confirmation and result flow in the [purchase sample](#ui-toolkit-purchase-sample). |
+| `SimpleToggle`, `SimpleToggleGroup` | Use `Toggle` for multiple selection or `RadioButtonGroup` for single selection. Keep stable IDs, selection and deselection rules in the owning presenter. Handle value changes, use `SetValueWithoutNotify` when rendering and unregister callbacks on teardown. |
+| `CurrencyTMPIconHelper.IconById` | Map each currency ID to your project's sprite and render it in a UI Toolkit `Image`. |
+| `UnityExtensions.SetAlpha(Image)`, `UnityExtensions.DOCounter` | Use `style.opacity` for UI Toolkit opacity. For a counter, animate a project-owned numeric value and assign the formatted text to a `Label`; keep any animation dependency in the project. |
+| `TweenExtensions.PlayUntilFinished` | Move playback and waiting into the consumer, using the owner's cancellation token and `Kill` in `finally` when retaining DOTween. |
+| v2 constructors for `Currency`, `CurrenciesController`, `EffectSystem`, `ModifierSystem<TStat>`, `ProjectInitializer`, `ScreenManager` | Pass the shared `IEventBus` when constructing these owners directly. For a manager the constructor now takes `IResourceLoadService` and `IEventBus`. |
 
 ### Assembly references
 
@@ -78,9 +97,27 @@ Keep `Core` if you use the shared Unity installer. Add direct assembly reference
 | [Core.EffectSystem](Domain/EffectSystem/Core.EffectSystem.asmdef) | [Core.Utilities](Utilities/Core.Utilities.asmdef) |
 | [Core.ModifierSystem](Domain/ModifierSystem/Core.ModifierSystem.asmdef) | |
 
-Install Zenject for modules that use its runtime assembly. The current checkout has 22 package assembly definitions. The two purchase sample assemblies become available after sample import.
+Install Zenject for modules that use its runtime assembly. The current checkout has 22 package assembly definitions. Sample assemblies become available after their own import. `ChoiceReward` keeps its `Core.Rewards` namespace and now lives in `Core.Resources`. Add a direct reference to that assembly wherever you construct or deserialise it.
 
 The separate tool and test assemblies are [FolderStructureGenerator](FolderStructureGenerator/FolderStructureGenerator.asmdef), [FolderStructureGenerator.Editor](FolderStructureGenerator/Editor/FolderStructureGenerator.Editor.asmdef), and [Core.Tests.EditMode](Tests/EditMode/Core.Tests.EditMode.asmdef).
+
+### Installers and owners
+
+Use [CoreInstaller](CoreInstaller.cs) in `ProjectContext` for the eight included registrations. With selected modules, install the required registrations once in the same context.
+
+| Installer | Scope | Service and ownership |
+| --- | --- | --- |
+| `EventBusInstaller` | Included | `IEventBus`. The project context owns the bus. Each subscriber ends its own lifetime. |
+| `ResourceLoaderInstaller` | Included | `IResourceLoadService`. The caller supplies an `ILifetime` for each resource use. |
+| `SavesInstaller` | Included | `ISaveService`. The project context disposes `SaveService`. |
+| `CurrenciesInstaller` | Included | `ICurrenciesController`. The controller owns wallets and their balances. |
+| `InventoryInstaller` | Included | `IInventory`. The inventory owns stored items. |
+| `RewardsInstaller` | Included | `IRewardService` and `IPendingRewardService`. The pending service stores the queue in the shared inventory. |
+| `ScreenManagerInstaller` | Included | `IScreenManager` and `IPopupBackdropState`. The manager owns screen instances and load lifetimes. The scene owns its `ScreensContainer`. |
+| `PurchaseInstaller` | Included | `IPurchaseService` and `PurchaseCostHandlers`. The service owns the transaction. The consumer binds cost and reward handlers. |
+| [EffectSystemInstaller](EffectSystem/EffectSystemInstaller.cs) | Separate | `IEffectSystem`. Install in the context that owns the targets and resolve the shared project bus. |
+
+Compose `ProjectInitializer` with your phases and `ModifierSystem<TStat>` with your percent-stat predicate. Give both the same bus resolved from `ProjectContext`.
 
 ### Shared events and subscriber lifetime
 
@@ -142,6 +179,37 @@ public static class CoreObservation
 }
 ```
 
+Have the presenter create a fresh `new Lifetime()` for each attachment, pass it to `ObserveBalance` and `ObserveProgress`, and call `lifetime.Dispose()` on close or detach. This ends both subscriptions. Application code can publish its own typed notifications after its state changes. For example, with an injected project bus:
+
+```csharp
+using Core.Events.Interfaces;
+
+public readonly struct ActiveOfferChanged
+{
+    public string OfferId { get; }
+    public ActiveOfferChanged(string offerId) => OfferId = offerId;
+}
+
+public sealed class ActiveOffer
+{
+    private readonly IEventBus _bus;
+    public string Id { get; private set; }
+
+    public ActiveOffer(IEventBus bus) => _bus = bus;
+
+    public void Select(string id)
+    {
+        if (Id == id)
+            return;
+
+        Id = id;
+        _bus.Publish<ActiveOfferChanged>(new ActiveOfferChanged(id));
+    }
+}
+```
+
+Have subscribers read `ActiveOffer.Id` on attachment and read it again from the same owner when `ActiveOfferChanged` arrives. Core's owners publish their own change messages.
+
 Publish, subscribe, and dispose the bus on the same thread. The bus delivers future messages of the exact type synchronously in registration order. Each publication takes its own snapshot of subscriptions, including a nested publication. A subscription ended during delivery is skipped if its turn has yet to come. Handler exceptions are logged and delivery continues. A handler can trigger another update before later handlers run, so read the owner for the latest state even when the message carries a snapshot.
 
 Wallets stage their save value and update their balance before publishing. Purchases accept their staged changes before notification, and their results remain accepted if a subscriber fails. Progress and balances emit only actual changes. For a new initializer, the initial zero comes from `Progress`, followed by a notification for one when there are no steps. A three-step attempt reports one third, two thirds, and one after the initial zero. Replace the old observation APIs at their call sites. The change requires no event-data migration.
@@ -170,7 +238,25 @@ In Play Mode, load two windows and two popups from Addressables and verify that 
 
 Import **UI Toolkit Purchase** from IkarGames Core’s **Samples** tab in Package Manager for the current checkout. The sample binds a native UI Toolkit `Button` to a purchase command carrying the product ID at the time of the click. Create the binding on the Unity main thread, supply your product lookup and cancellable confirmation, and display the complete `PurchaseResult` including `Reason` and `TransactionId`. Call `Bind(productId)` when showing the offer and after the button reattaches, `Unbind()` when hiding the offer, and `Dispose()` when destroying the binding. Detaching the button also cancels its binding. [Purchase sample](Samples~/ShopPurchase/ShopPurchaseExample.cs) · [PurchaseResult](Domain/Purchase/PurchaseResult.cs) · [Imported sample checks](Documentation~/Integration~/README.md#проверка-импортированного-примера-покупки)
 
-Use native UI Toolkit controls in screen code and keep price display, localization, and icons with the consumer. The sample covers the purchase button. The economy and navigation examples are tracked in C11. [Roadmap](Documentation~/PLAN.md)
+Use native UI Toolkit controls in screen code and keep price display, localization, and icons with the consumer. The sample covers confirmation, cancellation, and purchase results.
+
+### Economy and Rewards sample
+
+1. Import **Economy and Rewards** from **Window → Package Manager → IkarGames Core → Samples**. Open **Tools → IkarGames Core → Economy**.
+2. A fresh profile starts with 100 coins. Click **Buy (25 coins)** and check for 75 coins and one pending choice.
+3. Quit Unity completely and reopen the same project. Open **Economy** and check for 75 coins and the same pending choice. Click **Choose +10 coins** or **Choose +20 coins**. Verify the new balance is 85 or 95 and the choice disappears. Close and reopen the Economy window again to verify the claim persists, then make another purchase to repeat the flow.
+
+The profile is stored in the project's `Library/IkarGamesCore/Samples/Economy/profile.json`, with `profile.json.bak` alongside it after a replacement write. [Economy sample](Samples~/Economy/)
+
+### UI Toolkit Navigation sample
+
+1. Import **UI Toolkit Navigation** from the same **Samples** tab. Save modified scenes and assets and exit Play Mode. Run **Tools → IkarGames Core → Navigation → Setup and Open Demo Scene** to open `Assets/IkarGamesCoreSamples/Navigation/NavigationDemo.unity`. Enter Play Mode.
+2. Click **Open window**, **Cancel queued popup**, **Open popup**, **Close popup**, then **Close window**. **Cancel queued popup** queues the request behind the open window and immediately cancels it. The `EnqueueAsync` call completes with cancellation. Opening the popup afterward exercises the same ID.
+3. Repeat the sequence. The popup and window open again, and closing them restores the scene controls. [Navigation sample](Samples~/Navigation/)
+
+Setup creates the two prefabs, panel settings and theme beside the scene, and registers the prefabs in the dedicated **IkarGames Core Navigation Sample** Addressables group. Running setup again reopens the existing demo. Occupied output paths, group names or addresses stop creation, as does a demo address matching an Addressables label. [Setup and test details](Documentation~/Integration~/README.md#проверка-примера-навигации)
+
+Run the generated scene in a clean consumer project. Its `NavigationDemoInstaller` registers a single scene bus, resource loader and screen manager. To reuse the demo in a project that already has `CoreInstaller` in `ProjectContext`, remove `NavigationDemoInstaller` from the scene's installer list and keep `SceneContext` and `ScreensContainer` so they use the project bindings.
 
 ### Currency operations
 
@@ -245,6 +331,8 @@ Implement `TryStage(Func<ISaveTransaction, bool>)` and expose `IsPreparingChange
 The project container disposes the service registered through `CoreInstaller` or `SavesInstaller`. Dispose a directly created service when its owner ends. The first `Dispose` unregisters it from the pause receiver, cancels autosave, and calls `Flush`. This final write can throw. To retry a failed final write on the same instance, call `Flush` explicitly. Further `Dispose` calls have no effect. Edit Mode code can call `Flush` or `Dispose` explicitly to write the file.
 
 ### Existing saves and JSON converters
+
+Unity's `SaveService` defaults to `Application.persistentDataPath/save.json`. In Zenject, bind the optional string with ID `SaveService.FilePathId` for a custom path, and bind project converters as `JsonConverter` instances. For manual composition, pass the path and converters to the constructor. `JsonSaveStore` uses save format version 1 and writes `.tmp` before replacing the primary file, keeping a `.bak` copy. If the primary is missing or malformed it can recover a valid backup. An unsupported version fails to open. Reopen a copy of your old profile with its matching converters before changing a live installation. [Unity save service](Saves/SaveService.cs) · [File format](Domain/Saves/JsonSaveFile.cs)
 
 Wallets keep their `save.{id}` keys, and inventory and pending rewards keep `save.inventory`. The currency ID `inventory` is rejected before it can use that key. Existing wallet keys and supported v2 save data require no migration. Invalid saved currency amounts start at zero in memory and stay untouched on disk until a successful change is saved. [Currency storage](Domain/Currencies/CurrenciesController.cs)
 
