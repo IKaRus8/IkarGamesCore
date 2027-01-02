@@ -124,7 +124,7 @@ namespace Core.Tests.EditMode
         public void InventoryTrySetReportsNullItemWithoutSaving()
         {
             var saves = new MemorySaveService();
-            IInventoryWithTrySet inventory = new InventoryStore(saves);
+            IInventory inventory = new InventoryStore(saves);
 
             Assert.That(inventory.TrySet(null, out var reason), Is.False);
             Assert.That(reason, Is.EqualTo(InventorySetFailure.NullItem));
@@ -142,7 +142,7 @@ namespace Core.Tests.EditMode
             InventorySetFailure expectedReason)
         {
             var saves = new MemorySaveService();
-            IInventoryWithTrySet inventory = new InventoryStore(saves);
+            IInventory inventory = new InventoryStore(saves);
 
             Assert.That(inventory.TrySet(new TestBook(id, type), out var reason), Is.False);
             Assert.That(reason, Is.EqualTo(expectedReason));
@@ -155,7 +155,7 @@ namespace Core.Tests.EditMode
         public void InventoryTrySetReportsTypeConflictAndPreservesTheOwnedItem()
         {
             var saves = new MemorySaveService();
-            IInventoryWithTrySet inventory = new InventoryStore(saves);
+            IInventory inventory = new InventoryStore(saves);
             var book = new TestBook("shared");
             inventory.Set(book);
             saves.Writes.Clear();
@@ -171,7 +171,7 @@ namespace Core.Tests.EditMode
         public void InventoryTrySetInsertsAndReplacesAnItemOfTheSameType()
         {
             var saves = new MemorySaveService();
-            IInventoryWithTrySet inventory = new InventoryStore(saves);
+            IInventory inventory = new InventoryStore(saves);
             var initial = new TestBooster("boost", 1);
             var updated = new TestBooster(initial.Id, 3);
 

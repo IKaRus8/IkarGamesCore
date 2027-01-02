@@ -28,21 +28,8 @@ namespace Core.Rewards
         {
             var id = Guid.NewGuid().ToString("N");
             var entry = new PendingReward(id, source, reward);
-            if (_inventory is IInventoryWithTrySet inventoryWithTrySet)
-            {
-                if (!inventoryWithTrySet.TrySet(entry, out _))
-                {
-                    return null;
-                }
-            }
-            else
-            {
-                _inventory.Set(entry);
-                if (!TryGet(id, out _))
-                {
-                    return null;
-                }
-            }
+            if (!_inventory.TrySet(entry, out _))
+                return null;
 
             Flush(id);
             return id;

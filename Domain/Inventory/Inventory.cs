@@ -7,7 +7,7 @@ using Core.Utilities.Tools.Logger;
 
 namespace Core.Inventory
 {
-    public class Inventory : IInventoryWithTrySet
+    public class Inventory : IInventory
     {
         private const string SaveKey = "save.inventory";
         private readonly ISaveService _saveService;

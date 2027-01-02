@@ -111,7 +111,7 @@ Use [CoreInstaller](CoreInstaller.cs) in `ProjectContext` for the eight included
 | `ResourceLoaderInstaller` | Included | `IResourceLoadService`. The caller supplies an `ILifetime` for each resource use. |
 | `SavesInstaller` | Included | `ISaveService`. The project context disposes `SaveService`. |
 | `CurrenciesInstaller` | Included | `ICurrenciesController`. The controller owns wallets and their balances. |
-| `InventoryInstaller` | Included | One inventory instance provides `IInventory` and `IInventoryWithTrySet` and owns the stored items. |
+| `InventoryInstaller` | Included | `IInventory`. The inventory owns stored items. |
 | `RewardsInstaller` | Included | `IRewardService` and `IPendingRewardService`. The pending service stores the queue in the shared inventory. |
 | `ScreenManagerInstaller` | Included | `IScreenManager` and `IPopupBackdropState`. The manager owns screen instances and load lifetimes. The scene owns its `ScreensContainer`. |
 | `PurchaseInstaller` | Included | `IPurchaseService` and `PurchaseCostHandlers`. The service owns the transaction. The consumer binds cost and reward handlers. |
@@ -273,14 +273,14 @@ After `CurrenciesController.Dispose`, obtaining a wallet or applying a change th
 
 ### Inventory reward writes
 
-The inventory uses `Id` as its key across all item types. An item with that ID and the same `Type` can replace the stored item. A different type with the same ID causes `TypeConflict`. Inject `Core.Inventory.Interfaces.IInventoryWithTrySet`, which extends `IInventory`, when a handler needs the write result. Zenject resolves both interfaces to the same instance through `InventoryInstaller`. [Inventory contract](Domain/Inventory/Interfaces/IInventoryWithTrySet.cs) · [Installer](Inventory/InventoryInstaller.cs)
+The inventory uses `Id` as its key across all item types. An item with that ID and the same `Type` can replace the stored item. A different type with the same ID causes `TypeConflict`. Inject `Core.Inventory.Interfaces.IInventory` to call `TrySet` from a handler. [Inventory contract](Domain/Inventory/Interfaces/IInventory.cs) · [Installer](Inventory/InventoryInstaller.cs)
 
 `bool TrySet(InventoryItem item, out InventorySetFailure reason)` returns `true` with `None` on success. A rejected write returns `false` with `NullItem`, `EmptyId`, `EmptyType`, or `TypeConflict` from `Core.Inventory.InventorySetFailure`. [Write results](Domain/Inventory/InventorySetFailure.cs)
 
 For a stackable tool reward whose amount the handler has validated as a positive integer, read the current amount, construct a fresh `ToolItem`, and return the write result from `IRewardHandler.TryApplyReward`. With a type conflict, the original item stays in the inventory and `TryClaimReward` returns `false`, leaving the reward pending. [Reward service](Domain/Rewards/RewardService.cs)
 
 ```csharp
-// _inventory is the injected IInventoryWithTrySet.
+// _inventory is the injected IInventory.
 public bool TryApplyReward(IResourceModel reward)
 {
     var current = _inventory.TryGet<ToolItem>(reward.Id, out var item) ? item.Amount : 0;

@@ -831,9 +831,9 @@ namespace Core.Tests.EditMode
 
         private sealed class ToolHandler : IPurchaseCostHandler, IRewardHandler
         {
-            private readonly IInventoryWithTrySet _inventory;
+            private readonly IInventory _inventory;
 
-            public ToolHandler(IInventoryWithTrySet inventory) => _inventory = inventory;
+            public ToolHandler(IInventory inventory) => _inventory = inventory;
             public IEnumerable<string> SupportedTypes { get; } = new[] { ToolType };
             public int ResolveCalls { get; private set; }
 
@@ -872,11 +872,11 @@ namespace Core.Tests.EditMode
             public override string Type => "equipment.other";
         }
 
-        private sealed class RefusingInventory : InventoryStore, IInventoryWithTrySet
+        private sealed class RefusingInventory : InventoryStore, IInventory
         {
             public RefusingInventory(ISaveService saves) : base(saves) { }
 
-            bool IInventoryWithTrySet.TrySet(InventoryItem item, out InventorySetFailure reason)
+            bool IInventory.TrySet(InventoryItem item, out InventorySetFailure reason)
             {
                 reason = InventorySetFailure.TypeConflict;
                 return false;
