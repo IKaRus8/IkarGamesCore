@@ -1,30 +1,22 @@
 ---
 id: IGC-16
 title: Изолировать повторную инициализацию после ошибки фазы
-status: Backlog
+status: Done
 assignee: []
 created_date: '2026-12-30T14:07:00Z'
+updated_date: '2027-01-02T14:39:00Z'
 labels: []
 dependencies:
   - IGC-6
 references:
-  - Initialization/ProjectInitializer.cs
-documentation:
-  - Documentation~/PLAN.md
+  - https://github.com/IKaRus8/IkarGamesCore/pull/10
 priority: low
 type: Bug
 ordinal: 16000
 ---
 
-## Description
+## Final Summary
 
-<!-- SECTION:DESCRIPTION:BEGIN -->
-C16 · P2. Для параллельной фазы определить момент возврата обязательной ошибки. Дождаться завершения или согласованной отмены начатых работ, не запускать следующую фазу после обязательного отказа. Прогресс и уведомления передавать только через общий IEventBus с идентификатором запуска.
-<!-- SECTION:DESCRIPTION:END -->
-
-## Acceptance Criteria
-<!-- AC:BEGIN -->
-- [ ] #1 Проверены два управляемых шага одной фазы. После обязательной ошибки первого при задержанном втором следующая фаза не запускается.
-- [ ] #2 Повтор имеет собственные состояние и прогресс без сообщений прошлой попытки. Необязательный отказ не блокирует последующие фазы.
-- [ ] #3 Прогресс отражает завершение работ, результат InitializeAsync явно определяет успех. Асинхронный вызов сохраняет ожидание и исключения.
-<!-- AC:END -->
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+ProjectInitializer дожидается всей фазы перед возвратом обязательной ошибки. Повтор после завершения запуска получает отдельный прогресс и новый AttemptId. [PR #10](https://github.com/IKaRus8/IkarGamesCore/pull/10)
+<!-- SECTION:FINAL_SUMMARY:END -->

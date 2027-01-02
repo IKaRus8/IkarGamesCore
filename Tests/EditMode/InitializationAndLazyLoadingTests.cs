@@ -143,75 +143,134 @@ namespace Core.Tests.EditMode
             Assert.That(progress[^1], Is.EqualTo(1f));
         }
 
-        [Test]
-        public void RetryIgnoresLateProgressFromThePreviousAttempt()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void FailedPhaseDrainsBeforeRetryStartsWithItsOwnProgress(bool secondFails)
         {
             using var bus = new EventBus();
-            var required = new ControlledStep();
-            var pending = new ControlledStep();
+            var first = new ControlledStep();
+            var second = new ControlledStep();
+            var next = new ControlledStep();
             var initializer = new ProjectInitializer(bus,
-                new[] { new InitializationStep(required, isRequired: true), new InitializationStep(pending) });
+                new[] { new InitializationStep(first, isRequired: true), new InitializationStep(second, isRequired: true) },
+                new[] { new InitializationStep(next) });
             var changes = new List<(long Attempt, float Progress)>();
             using var subscription = bus.Subscribe<InitializationProgressChanged>(change =>
                 changes.Add((change.AttemptId, change.Progress)));
             var failedRun = initializer.InitializeAsync();
-            var previousPending = pending.Completion;
-            var failure = new InvalidOperationException("previous attempt failed");
+            var failure = new InvalidOperationException("first step failed");
 
-            required.Completion.TrySetException(failure);
+            first.Completion.TrySetException(failure);
+
+            Assert.That(failedRun.Status, Is.EqualTo(UniTaskStatus.Pending));
+            Assert.That(next.Calls, Is.Zero);
+            Assert.That(changes, Is.EqualTo(new[] { (1L, 1f / 3f) }));
+
+            var earlyRetry = initializer.InitializeAsync();
+            Assert.That(earlyRetry.Status, Is.EqualTo(UniTaskStatus.Faulted));
+            Assert.Throws<InvalidOperationException>(() => earlyRetry.GetAwaiter().GetResult());
+            Assert.That(initializer.AttemptId, Is.EqualTo(1));
+            Assert.That(first.Calls, Is.EqualTo(1));
+            Assert.That(second.Calls, Is.EqualTo(1));
+
+            if (secondFails)
+            {
+                second.Completion.TrySetException(new InvalidOperationException("second step failed"));
+            }
+            else
+            {
+                second.Completion.TrySetResult();
+            }
+
             Assert.That(failedRun.Status, Is.EqualTo(UniTaskStatus.Faulted));
             Assert.That(Assert.Throws<InvalidOperationException>(() => failedRun.GetAwaiter().GetResult()),
                 Is.SameAs(failure));
-            Assert.That(changes, Is.EqualTo(new[] { (1L, 0.5f) }));
+            Assert.That(next.Calls, Is.Zero);
+            Assert.That(changes, Is.EqualTo(new[] { (1L, 1f / 3f), (1L, 2f / 3f) }));
 
-            required.PrepareRetry();
-            pending.PrepareRetry();
+            first.PrepareRetry();
+            second.PrepareRetry();
             var retry = initializer.InitializeAsync();
 
-            previousPending.TrySetResult();
-
             Assert.That(initializer.Progress, Is.Zero);
-            Assert.That(changes, Is.EqualTo(new[] { (1L, 0.5f), (2L, 0f) }));
+            Assert.That(changes[^1], Is.EqualTo((2L, 0f)));
 
-            required.Completion.TrySetResult();
-            pending.Completion.TrySetResult();
+            first.Completion.TrySetResult();
+            second.Completion.TrySetResult();
+            Assert.That(next.Calls, Is.EqualTo(1));
+            next.Completion.TrySetResult();
+
             Assert.That(retry.Status, Is.EqualTo(UniTaskStatus.Succeeded));
             retry.GetAwaiter().GetResult();
-            Assert.That(changes, Is.EqualTo(new[] { (1L, 0.5f), (2L, 0f), (2L, 0.5f), (2L, 1f) }));
+            Assert.That(changes, Is.EqualTo(new[]
+            {
+                (1L, 1f / 3f), (1L, 2f / 3f), (2L, 0f), (2L, 1f / 3f), (2L, 2f / 3f), (2L, 1f)
+            }));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ProgressPublicationFailureWaitsForTheRestOfThePhase(bool requiredFails)
+        {
+            using var bus = new EventBus();
+            var first = new ControlledStep();
+            var second = new ControlledStep();
+            var next = new ControlledStep();
+            var initializer = new ProjectInitializer(bus,
+                new[] { new InitializationStep(first, isRequired: true), new InitializationStep(second) },
+                new[] { new InitializationStep(next) });
+            var run = initializer.InitializeAsync();
+            bus.Dispose();
+
+            var failure = new InvalidOperationException("required step failed");
+            if (requiredFails)
+            {
+                first.Completion.TrySetException(failure);
+            }
+            else
+            {
+                first.Completion.TrySetResult();
+            }
+
+            Assert.That(run.Status, Is.EqualTo(UniTaskStatus.Pending));
+            Assert.That(next.Calls, Is.Zero);
+
+            second.Completion.TrySetResult();
+
+            Assert.That(run.Status, Is.EqualTo(UniTaskStatus.Faulted));
+            Assert.That(next.Calls, Is.Zero);
+            if (requiredFails)
+            {
+                Assert.That(Assert.Throws<InvalidOperationException>(() => run.GetAwaiter().GetResult()),
+                    Is.SameAs(failure));
+            }
+            else
+            {
+                Assert.Throws<ObjectDisposedException>(() => run.GetAwaiter().GetResult());
+            }
         }
 
         [Test]
-        public void NestedRetryLetsSubscribersIgnoreProgressFromAnOlderAttempt()
+        public void ReentrantInitializationDoesNotStartAnotherAttempt()
         {
             using var bus = new EventBus();
             var initializer = new ProjectInitializer(bus);
+            UniTask? nestedRun = null;
             using var restart = bus.Subscribe<InitializationProgressChanged>(change =>
             {
-                if (change.AttemptId == 1)
+                if (change.AttemptId == 1 && change.Progress == 1f)
                 {
-                    initializer.InitializeAsync().GetAwaiter().GetResult();
-                }
-            });
-            var delivered = new List<(long AttemptId, float Progress)>();
-            var observed = new List<float> { initializer.Progress };
-            using var subscription = bus.Subscribe<InitializationProgressChanged>(change =>
-            {
-                delivered.Add((change.AttemptId, change.Progress));
-                if (change.AttemptId == initializer.AttemptId)
-                {
-                    observed.Add(initializer.Progress);
+                    nestedRun = initializer.InitializeAsync();
                 }
             });
 
             initializer.InitializeAsync().GetAwaiter().GetResult();
 
-            Assert.That(delivered, Is.EqualTo(new[]
-            {
-                (2L, 0f),
-                (2L, 1f),
-                (1L, 1f)
-            }));
-            Assert.That(observed, Is.EqualTo(new[] { 0f, 0f, 1f }));
+            Assert.That(nestedRun, Is.Not.Null);
+            Assert.That(nestedRun.Value.Status, Is.EqualTo(UniTaskStatus.Faulted));
+            Assert.Throws<InvalidOperationException>(() => nestedRun.Value.GetAwaiter().GetResult());
+            Assert.That(initializer.AttemptId, Is.EqualTo(1));
+            Assert.That(initializer.Progress, Is.EqualTo(1f));
         }
 
         [Test]
