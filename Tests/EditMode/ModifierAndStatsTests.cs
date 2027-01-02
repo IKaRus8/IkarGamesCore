@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Core.Events;
 using Core.ModifierSystem;
+using Core.ResourceLoader;
 using NUnit.Framework;
 
 namespace Core.Tests.EditMode
@@ -38,6 +39,24 @@ namespace Core.Tests.EditMode
             };
 
             Assert.That(calculator.Calculate(0f, stat, modifiers), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void CalculateClampsPercentBaseBeforeDuringAndAfterAnUnrelatedModifier()
+        {
+            using var bus = new EventBus();
+            var modifiers = new ModifierSystem<TestStat>(IsPercentStat, bus);
+            var unrelated = new StatModifierModel<TestStat>("distance", 3f, TestStat.Distance,
+                ModifierOperation.AddFlat, ModifierSource.Item);
+
+            Assert.That(modifiers.Calculate("target", TestStat.Humidity, 1.2f), Is.EqualTo(1f));
+            Assert.That(modifiers.ClearModifiers("target"), Is.False);
+
+            Assert.That(modifiers.AddModifier("target", unrelated).IsValid, Is.True);
+            Assert.That(modifiers.Calculate("target", TestStat.Humidity, 1.2f), Is.EqualTo(1f));
+
+            Assert.That(modifiers.RemoveModifier("target", unrelated.Id), Is.True);
+            Assert.That(modifiers.Calculate("target", TestStat.Humidity, 1.2f), Is.EqualTo(1f));
         }
 
         [Test]
@@ -108,6 +127,7 @@ namespace Core.Tests.EditMode
             modifiers.AddModifier("target", second);
             modifiers.AddModifier("target", duration);
             modifiers.AddModifier("other-target", first);
+            using var lifetime = new Lifetime();
             var published = new List<(string EntityId, TestStat Stat)>();
             var changes = new List<(string ModifierId, ModifierSource Source, ModifierChangeType ChangeType, float Value)>();
             using var subscription = bus.Subscribe<StatModifierChanged<TestStat>>(change =>
@@ -118,11 +138,14 @@ namespace Core.Tests.EditMode
                     var value = modifiers.Calculate("target", TestStat.Distance, 10f);
                     changes.Add((change.ModifierId, change.Source, change.ChangeType, value));
                 }
-            });
+            }, lifetime);
 
             Assert.That(modifiers.RemoveModifier("other-target", first.Id), Is.True);
             Assert.That(modifiers.RemoveModifier("target", duration.Id), Is.True);
             var removed = modifiers.RemoveModifiersBySource("target", ModifierSource.Item);
+
+            lifetime.Dispose();
+            Assert.That(modifiers.AddModifier("target", first).IsValid, Is.True);
 
             Assert.That(removed, Is.EqualTo(2));
             Assert.That(published, Is.EqualTo(new[]

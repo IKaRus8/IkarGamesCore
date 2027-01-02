@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Core.EffectSystem;
+using Core.EffectSystem.Interfaces;
 using Core.Events;
+using Core.ResourceLoader;
 using NUnit.Framework;
 using EffectStore = Core.EffectSystem.EffectSystem;
 
@@ -41,6 +43,28 @@ namespace Core.Tests.EditMode
         }
 
         [Test]
+        public void SnapshotRetainsOriginalStacksAndDurationAfterReapplicationAndTick()
+        {
+            using var bus = new EventBus();
+            var system = new EffectStore(bus);
+            var target = Guid.NewGuid();
+            system.ApplyEffect(target, "effect", 1, 3, 3);
+            var snapshot = system.GetEffects(target).Single();
+
+            var reapplied = system.ApplyEffect(target, "effect", 1, 5, 3);
+
+            Assert.That((reapplied.Stacks, reapplied.RemainingDuration), Is.EqualTo((2, 5)));
+            Assert.That((snapshot.Stacks, snapshot.RemainingDuration), Is.EqualTo((1, 3)));
+
+            Assert.That(system.AdvanceDurations(target), Is.Zero);
+            var current = system.GetEffects(target).Single();
+
+            Assert.That((current.Stacks, current.RemainingDuration), Is.EqualTo((2, 4)));
+            Assert.That((snapshot.TargetId, snapshot.EffectId, snapshot.Stacks, snapshot.RemainingDuration),
+                Is.EqualTo((target, "effect", 1, 3)));
+        }
+
+        [Test]
         public void ReapplyingWithoutChangingStateDoesNotPublish()
         {
             using var bus = new EventBus();
@@ -67,6 +91,7 @@ namespace Core.Tests.EditMode
             var system = new EffectStore(bus);
             var target = Guid.NewGuid();
             var otherTarget = Guid.NewGuid();
+            using var lifetime = new Lifetime();
             var published = new List<Guid>();
             var observed = new List<int>();
             using var subscription = bus.Subscribe<EffectsChanged>(change =>
@@ -76,12 +101,15 @@ namespace Core.Tests.EditMode
                 {
                     observed.Add(system.GetEffects(target).Count);
                 }
-            });
+            }, lifetime);
 
             system.ApplyEffect(otherTarget, "effect", 1, 1, 1);
             system.ApplyEffect(target, "effect", 1, 1, 1);
             system.ApplyEffect(target, "another", 1, 1, 1);
             var expired = system.AdvanceDurations(target);
+
+            lifetime.Dispose();
+            Assert.That(system.ApplyEffect(target, "after-lifetime", 1, 1, 1), Is.Not.Null);
 
             Assert.That(expired, Is.EqualTo(2));
             Assert.That(published, Is.EqualTo(new[] { otherTarget, target, target, target }));
@@ -104,6 +132,34 @@ namespace Core.Tests.EditMode
             var waiting = system.GetEffects(owner).Single();
             Assert.That((waiting.EffectId, waiting.RemainingDuration), Is.EqualTo(("pending", 1)));
             Assert.That(changes, Is.EqualTo(new[] { owner }));
+        }
+
+        [Test]
+        public void AdvanceReturnsOnlyEligibleExpiredIdsForTheSelectedTarget()
+        {
+            using var bus = new EventBus();
+            IEffectSystemWithExpiry system = new EffectStore(bus);
+            var target = Guid.NewGuid();
+            var other = Guid.NewGuid();
+            system.ApplyEffect(target, "pending", 1, 1, 1);
+            system.ApplyEffect(target, "first", 1, 1, 1);
+            system.ApplyEffect(target, "second", 1, 1, 1);
+            system.ApplyEffect(target, "later", 1, 3, 1);
+            system.ApplyEffect(other, "other-only", 1, 1, 1);
+            var changes = new List<Guid>();
+            using var subscription = bus.Subscribe<EffectsChanged>(change => changes.Add(change.TargetId));
+
+            var expired = system.AdvanceDurationsAndGetExpiredIds(target, state => state.EffectId != "pending");
+
+            Assert.That(expired, Is.EquivalentTo(new[] { "first", "second" }));
+            Assert.That(system.GetEffects(target).Select(state => (state.EffectId, state.RemainingDuration)),
+                Is.EquivalentTo(new[] { ("pending", 1), ("later", 2) }));
+            Assert.That(system.GetEffects(other).Single().RemainingDuration, Is.EqualTo(1));
+            Assert.That(changes, Is.EqualTo(new[] { target }));
+
+            Assert.That(system.AdvanceDurationsAndGetExpiredIds(target, state => state.EffectId == "later"), Is.Empty);
+            Assert.That(system.AdvanceDurationsAndGetExpiredIds(Guid.NewGuid()), Is.Empty);
+            Assert.That(changes, Is.EqualTo(new[] { target, target }));
         }
 
         [Test]
