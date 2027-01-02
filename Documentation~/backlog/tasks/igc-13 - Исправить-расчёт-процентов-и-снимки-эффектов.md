@@ -4,13 +4,14 @@ title: Исправить расчёт процентов и снимки эфф
 status: Review
 assignee: []
 created_date: '2026-12-30T14:07:00Z'
-updated_date: '2027-01-02T11:19:00Z'
+updated_date: '2027-01-02T11:35:00Z'
 labels: []
 dependencies:
   - IGC-6
 references:
   - Domain/ModifierSystem/ModifierSystem.cs
   - Domain/EffectSystem/EffectSystem.cs
+  - https://github.com/IKaRus8/IkarGamesCore/pull/7
 documentation:
   - Documentation~/PLAN.md
 priority: low
