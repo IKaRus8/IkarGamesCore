@@ -109,6 +109,17 @@ namespace Core.Audio.Tests
         }
 
         [Test]
+        public void DestroyedEffectVariantIsNotPlayedOrAdvanced()
+        {
+            using var audio = Create(MakeCatalog());
+            Object.DestroyImmediate(_first);
+
+            Assert.That(audio.PlayEffect("Confirm"), Is.False);
+            Assert.That(audio.PlayEffect("Confirm"), Is.False);
+            Assert.That(audio.PlayEffect("Select"), Is.True);
+        }
+
+        [Test]
         public void OwnsASnapshotOfThemeAndEffectIds()
         {
             var music = new Dictionary<Theme, AudioClip> { [Theme.Welcome] = _first };
@@ -221,6 +232,32 @@ namespace Core.Audio.Tests
             Assert.That(assets.IsOngoing, Is.False);
             Assert.That(_owner.IsOngoing, Is.True);
             Assert.That(_parent.transform.childCount, Is.Zero);
+        }
+
+        [Test]
+        public void DestroyedEffectVariantRejectsCatalogAndReleasesAssetsBeforeRetry()
+        {
+            AudioCatalog<Theme, string> CatalogWith(params AudioClip[] clips) =>
+                new(new Dictionary<Theme, AudioClip> { [Theme.Welcome] = _first },
+                    new Dictionary<string, AudioEffect> { ["Confirm"] = new(clips) });
+
+            var catalog = CatalogWith(_first, _second);
+            Object.DestroyImmediate(_second);
+            ILifetime assets = null;
+            var creation = AudioService<Theme, string>.CreateAsync(_owner, lifetime =>
+            {
+                assets = lifetime;
+                return UniTask.FromResult(catalog);
+            }, _parent.transform);
+
+            Assert.Throws<InvalidOperationException>(() => creation.GetAwaiter().GetResult());
+            Assert.That(assets.IsOngoing, Is.False);
+            Assert.That(_owner.IsOngoing, Is.True);
+            Assert.That(_parent.transform.childCount, Is.Zero);
+
+            using var audio = Create(CatalogWith(_first));
+            Assert.That(_parent.transform.childCount, Is.EqualTo(1));
+            Assert.That(audio.PlayEffect("Confirm"), Is.True);
         }
 
         private AudioCatalog<Theme, string> MakeCatalog(float repeatDelay = 0f) =>

@@ -176,7 +176,8 @@ namespace Core.Audio
         /// <summary>Запускает следующий вариант эффекта, если для этого сигнала выдержан интервал повтора.</summary>
         /// <returns>
         /// true при запуске. false для неизвестного сигнала, интервала повтора, выключенного канала,
-        /// нулевой громкости или завершившегося сервиса. Пропуск сохраняет порядок клипов.
+        /// нулевой громкости, уничтоженного варианта или завершившегося сервиса.
+        /// Пропуск сохраняет порядок клипов и интервал повтора.
         /// </returns>
         public bool PlayEffect(TEffectId id)
         {
@@ -188,7 +189,11 @@ namespace Core.Audio
             if (now < effect.NextTime)
                 return false;
 
-            _effectSource.PlayOneShot(effect.Definition.GetVariant(effect.NextVariant), effect.Definition.Gain);
+            var clip = effect.Definition.GetVariant(effect.NextVariant);
+            if (!clip)
+                return false;
+
+            _effectSource.PlayOneShot(clip, effect.Definition.Gain);
             effect.NextVariant = (effect.NextVariant + 1) % effect.Definition.VariantCount;
             effect.NextTime = now + effect.Definition.RepeatDelay;
             return true;
@@ -238,6 +243,15 @@ namespace Core.Audio
 
         private void CreateSources(AudioCatalog<TMusicId, TEffectId> catalog, Transform parent)
         {
+            foreach (var effect in catalog.Effects.Values)
+            {
+                for (var i = 0; i < effect.VariantCount; i++)
+                {
+                    if (!effect.GetVariant(i))
+                        throw new InvalidOperationException("An effect clip was destroyed before audio initialization.");
+                }
+            }
+
             _root = new GameObject("Core Audio");
             if (parent)
                 _root.transform.SetParent(parent, false);

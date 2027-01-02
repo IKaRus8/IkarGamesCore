@@ -84,6 +84,8 @@ public static class CoreIntegrationChecks
             const string scenePath = "Assets/WorkshopLoft.unity";
             if (!File.Exists(scenePath))
             {
+                EnsureBootstrapScene();
+                EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
                 var loft = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
                 try
                 {
@@ -127,14 +129,18 @@ public static class CoreIntegrationChecks
         Build(target, target == BuildTarget.Android ? "Artifacts/Android/Probe.apk" : "Artifacts/iOS", target + "-build");
     }
 
-    private static void Build(BuildTarget target, string playerPath, string reportName)
+    private static void EnsureBootstrapScene()
     {
         if (!File.Exists(ScenePath))
         {
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             Require(EditorSceneManager.SaveScene(scene, ScenePath), "Could not save the integration scene.");
         }
+    }
 
+    private static void Build(BuildTarget target, string playerPath, string reportName)
+    {
+        EnsureBootstrapScene();
         AddressableAssetSettings.BuildPlayerContent(out var addressablesResult);
         Require(addressablesResult != null && string.IsNullOrEmpty(addressablesResult.Error),
             $"Addressables build failed: {addressablesResult?.Error}");
@@ -174,7 +180,7 @@ public static class CoreIntegrationChecks
         string packagePrefix = $"Packages/{CorePackage}/";
         var byName = assemblies.ToDictionary(assembly => assembly.name, StringComparer.Ordinal);
         var expectedPaths = assemblyPaths
-            .Where(path => target == AssembliesType.Editor || !path.EndsWith("/FolderStructureGenerator.Editor.asmdef",
+            .Where(path => target == AssembliesType.Editor || !path.EndsWith(".Editor.asmdef",
                 StringComparison.Ordinal))
             .Where(path => withAudio || !Path.GetFileName(path).StartsWith("Core.Audio.", StringComparison.Ordinal))
             .Where(path => expectCoreTests || (Path.GetFileNameWithoutExtension(path) != CoreTests &&
