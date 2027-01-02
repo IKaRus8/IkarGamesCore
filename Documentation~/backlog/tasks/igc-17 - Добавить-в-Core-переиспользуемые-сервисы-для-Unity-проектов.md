@@ -1,16 +1,17 @@
 ---
 id: IGC-17
 title: Добавить в Core переиспользуемые сервисы для Unity-проектов
-status: Review
+status: Done
 assignee: []
 created_date: '2027-01-02T15:35:00Z'
-updated_date: '2027-01-02T18:20:00Z'
+updated_date: '2027-01-02T19:14:00Z'
 labels: []
 dependencies:
   - IGC-6
   - IGC-10
   - IGC-15
 references:
+  - https://github.com/IKaRus8/IkarGamesCore/pull/11
   - ResourceLoader/Lifetime.cs
   - ScreenManager/ScreenManager.cs
   - Domain/Utilities/Tools/Logger/ILoggerService.cs
@@ -47,8 +48,10 @@ ordinal: 17000
 - [x] #11 На тестовых данных последовательные преобразования JSON приводят копию от первой версии к третьей. Пропуск шага, неизвестная версия и исключение дают явный отказ и сохраняют оригинал. Миграции действующих профилей в задачу не входят.
 <!-- AC:END -->
 
-## Результаты и ограничения
+## Final Summary
 
-Первые четыре модуля для WA-148 доступны в локальной ревизии `68d2e13befe47ea403399cda85b3369db34cd5b0`. [Инструкция и результаты](../../Integration~/IGC-17.md) · [Сервисы и примеры](../../Services.md)
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Задача закрыта в [PR #11](https://github.com/IKaRus8/IkarGamesCore/pull/11). Для WA-148 опубликована [ревизия первых четырёх модулей](https://github.com/IKaRus8/IkarGamesCore/commit/68d2e13befe47ea403399cda85b3369db34cd5b0). [Инструкция и результаты](../../Integration~/IGC-17.md) · [Сервисы и примеры](../../Services.md)
 
-Реализация всех этапов готова к ревью. Для №5 не подтверждены сборки и отклик на устройствах. Для №6 и №7 нужны итоговые проверки в Unity с PlayerLoop, AssetDatabase и запуском зарегистрированного правила перед сборкой. По просьбе пользователя дальнейшие прогоны остановлены.
+По решению владельца задача закрыта без дальнейших прогонов. Пункты №5–7 оставлены без отметки о прохождении. Не подтверждены платформенные сборки, отклик на устройствах, итоговый прогон Unity с PlayerLoop и AssetDatabase и запуск правила проверки адресов при сборке.
+<!-- SECTION:FINAL_SUMMARY:END -->
