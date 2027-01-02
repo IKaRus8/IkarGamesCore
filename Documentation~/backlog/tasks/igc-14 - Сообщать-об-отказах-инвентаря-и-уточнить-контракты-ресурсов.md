@@ -4,7 +4,7 @@ title: Сообщать об отказах инвентаря и уточнит
 status: Review
 assignee: []
 created_date: '2026-12-30T14:07:00Z'
-updated_date: '2027-01-02T12:09:00Z'
+updated_date: '2027-01-02T12:10:00Z'
 labels: []
 dependencies:
   - IGC-1
@@ -12,6 +12,7 @@ dependencies:
 references:
   - Domain/Inventory/Inventory.cs
   - Domain/Purchase/PurchaseCostHandlers.cs
+  - https://github.com/IKaRus8/IkarGamesCore/pull/8
 documentation:
   - Documentation~/PLAN.md
 priority: low
