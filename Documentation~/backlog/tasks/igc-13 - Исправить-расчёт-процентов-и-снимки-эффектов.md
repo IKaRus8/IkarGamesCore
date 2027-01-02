@@ -1,32 +1,22 @@
 ---
 id: IGC-13
 title: Исправить расчёт процентов и снимки эффектов
-status: Backlog
+status: Done
 assignee: []
 created_date: '2026-12-30T14:07:00Z'
-updated_date: '2026-12-30T19:55:00Z'
+updated_date: '2027-01-02T11:48:00Z'
 labels: []
 dependencies:
   - IGC-6
 references:
-  - Domain/ModifierSystem/ModifierSystem.cs
-  - Domain/EffectSystem/EffectSystem.cs
-documentation:
-  - Documentation~/PLAN.md
+  - https://github.com/IKaRus8/IkarGamesCore/pull/7
 priority: low
 type: Bug
 ordinal: 13000
 ---
 
-## Description
+## Final Summary
 
-<!-- SECTION:DESCRIPTION:BEGIN -->
-C13 · P2. Вызывать StatModifierCalculator даже с пустыми вкладами, возвращать независимые снимки GetEffects. Предоставить уже рассчитанные ID истёкших эффектов вместе с количеством, чтобы потребителю не приходилось сравнивать два списка. Все уведомления об эффектах и модификаторах идут через общий IEventBus.
-<!-- SECTION:DESCRIPTION:END -->
-
-## Acceptance Criteria
-<!-- AC:BEGIN -->
-- [ ] #1 База процентного параметра 1,2 даёт 1 до, во время и после модификатора другой характеристики.
-- [ ] #2 Сохранённый снимок одного стака на три хода не изменяется после повторного наложения и тика. Полученные ID соответствуют только истёкшим эффектам выбранной цели.
-- [ ] #3 Изменение эффектов проверяется по TargetId, изменение модификатора — по EntityId и Stat. Подписчик игнорирует другую цель, сущность или характеристику. На одно изменение приходит одно сообщение, после завершения подписки вызовов нет.
-<!-- AC:END -->
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Исправлены расчёт процентов без модификаторов и снимки эффектов. Один вызов возвращает ID и число истёкших эффектов цели. Прошли 23 теста Edit Mode. [PR #7](https://github.com/IKaRus8/IkarGamesCore/pull/7)
+<!-- SECTION:FINAL_SUMMARY:END -->

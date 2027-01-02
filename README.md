@@ -115,9 +115,11 @@ Use [CoreInstaller](CoreInstaller.cs) in `ProjectContext` for the eight included
 | `RewardsInstaller` | Included | `IRewardService` and `IPendingRewardService`. The pending service stores the queue in the shared inventory. |
 | `ScreenManagerInstaller` | Included | `IScreenManager` and `IPopupBackdropState`. The manager owns screen instances and load lifetimes. The scene owns its `ScreensContainer`. |
 | `PurchaseInstaller` | Included | `IPurchaseService` and `PurchaseCostHandlers`. The service owns the transaction. The consumer binds cost and reward handlers. |
-| [EffectSystemInstaller](EffectSystem/EffectSystemInstaller.cs) | Separate | `IEffectSystem`. Install in the context that owns the targets and resolve the shared project bus. |
+| [EffectSystemInstaller](EffectSystem/EffectSystemInstaller.cs) | Separate | One `EffectSystem` instance provides `IEffectSystem` and [`IEffectSystemWithExpiry`](Domain/EffectSystem/Interfaces/IEffectSystemWithExpiry.cs), which extends `IEffectSystem`. Install in the context that owns the targets and resolve the shared project bus. |
 
-Compose `ProjectInitializer` with your phases and `ModifierSystem<TStat>` with your percent-stat predicate. Give both the same bus resolved from `ProjectContext`.
+For a tick that needs to clean up effect contexts, use `IReadOnlyList<string> expiredIds = effects.AdvanceDurationsAndGetExpiredIds(targetId, shouldAdvance)` with an `IEffectSystemWithExpiry` in place of `AdvanceDurations` for that tick. The returned IDs identify effects that expired on that target during this tick. `EffectsChanged` is published synchronously before the method returns, so a handler can reapply an effect with the same ID. If `expiredIds.Count > 0`, clean up the consumer-owned contexts for the expired applications and preserve any replacement context for the same target and ID. `GetEffects(targetId)` returns an independent snapshot of the target's effect states.
+
+Compose `ProjectInitializer` with your phases and `ModifierSystem<TStat>` with your percent-stat predicate. Give both the same bus resolved from `ProjectContext`. The modifier system clamps calculated percent stats to `[0, 1]` even when there are no modifiers.
 
 ### Shared events and subscriber lifetime
 

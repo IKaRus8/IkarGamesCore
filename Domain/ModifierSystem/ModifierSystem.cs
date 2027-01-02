@@ -114,7 +114,7 @@ namespace Core.ModifierSystem
             if (string.IsNullOrWhiteSpace(entityId) ||
                 !_modifierControllers.TryGetValue(entityId, out var controller))
             {
-                return baseValue;
+                return _calculator.Calculate(baseValue, stat, Array.Empty<IStatModifierModel<TStat>>());
             }
 
             return _calculator.Calculate(baseValue, stat, controller.Modifiers);

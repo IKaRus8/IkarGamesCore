@@ -37,12 +37,20 @@ namespace Core.Tests.EditMode
             var changes = new List<EffectsChanged>();
             using var subscription = projectBus.Subscribe<EffectsChanged>(changes.Add, lifetime);
             var effects = scene.Resolve<IEffectSystem>();
+            var effectsWithExpiry = scene.Resolve<IEffectSystemWithExpiry>();
             var target = Guid.NewGuid();
+
+            Assert.That(effectsWithExpiry, Is.SameAs(effects));
 
             effects.ApplyEffect(target, "effect", 1, 1, 1);
 
             Assert.That(changes, Has.Count.EqualTo(1));
             Assert.That(changes[0].TargetId, Is.EqualTo(target));
+
+            Assert.That(effectsWithExpiry.AdvanceDurationsAndGetExpiredIds(target), Is.EqualTo(new[] { "effect" }));
+            Assert.That(effects.GetEffects(target), Is.Empty);
+            Assert.That(changes, Has.Count.EqualTo(2));
+            Assert.That(changes[1].TargetId, Is.EqualTo(target));
         }
 
         [Test]

@@ -22,13 +22,14 @@ namespace Core.EffectSystem.Interfaces
             int maxStacks);
 
         /// <summary>
-        /// Возвращает текущий список действующих эффектов цели.
+        /// Возвращает снимок действующих эффектов цели, который сохраняет значения на момент запроса.
         /// </summary>
         IReadOnlyCollection<EffectState> GetEffects(Guid targetId);
 
         /// <summary>
         /// Уменьшает сроки выбранных эффектов и удаляет истёкшие. Без фильтра уменьшает сроки всех эффектов цели.
         /// </summary>
+        /// <returns>Количество истёкших эффектов.</returns>
         int AdvanceDurations(Guid targetId, Predicate<EffectState> shouldAdvance = null);
 
         /// <summary>

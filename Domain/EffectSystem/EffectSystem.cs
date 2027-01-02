@@ -7,7 +7,7 @@ using Core.Utilities.Tools.Logger;
 
 namespace Core.EffectSystem
 {
-    public class EffectSystem : IEffectSystem
+    public class EffectSystem : IEffectSystemWithExpiry
     {
         private readonly Dictionary<Guid, Dictionary<string, EffectState>> _effectsByTarget;
 
@@ -62,14 +62,21 @@ namespace Core.EffectSystem
                 return Array.Empty<EffectState>();
             }
 
-            return effects.Values.ToArray();
+            return effects.Values.Select(effect => new EffectState(
+                effect.TargetId, effect.EffectId, effect.Stacks, effect.RemainingDuration)).ToArray();
         }
 
         public int AdvanceDurations(Guid targetId, Predicate<EffectState> shouldAdvance = null)
         {
+            return AdvanceDurationsAndGetExpiredIds(targetId, shouldAdvance).Count;
+        }
+
+        public IReadOnlyList<string> AdvanceDurationsAndGetExpiredIds(
+            Guid targetId, Predicate<EffectState> shouldAdvance = null)
+        {
             if (targetId == Guid.Empty || !_effectsByTarget.TryGetValue(targetId, out var effects))
             {
-                return 0;
+                return Array.Empty<string>();
             }
 
             var expiredEffectIds = new List<string>();
@@ -103,7 +110,13 @@ namespace Core.EffectSystem
             {
                 PublishChanged(targetId);
             }
-            return expiredEffectIds.Count;
+
+            if (expiredEffectIds.Count == 0)
+            {
+                return Array.Empty<string>();
+            }
+
+            return expiredEffectIds.AsReadOnly();
         }
 
         public bool RemoveEffect(Guid targetId, string effectId)
