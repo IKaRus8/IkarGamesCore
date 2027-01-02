@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using Core.Events;
 using Core.Pools;
+using Core.Pools.Interfaces;
 using Core.ResourceLoader;
 using Core.ResourceLoader.Interfaces;
 using Core.ScreenManager;
@@ -95,6 +96,8 @@ namespace Core.Tests.EditMode
                 Assert.That(Assert.Throws<InvalidOperationException>(() => second.GetAwaiter().GetResult()),
                     Is.SameAs(error));
                 Assert.That(other.IsCancellationRequested, Is.False);
+                Assert.That(resources.PrefabOwner.IsOngoing, Is.False);
+                Assert.That(lifetime.IsOngoing, Is.True);
                 Assert.That(parent.transform.childCount, Is.Zero);
             }
             finally
@@ -122,6 +125,7 @@ namespace Core.Tests.EditMode
                 lifetime.Dispose();
 
                 Assert.That(pending.Status, Is.EqualTo(UniTaskStatus.Canceled));
+                Assert.That(resources.PrefabOwner.IsOngoing, Is.False);
                 Assert.Catch<OperationCanceledException>(() => pending.GetAwaiter().GetResult());
                 Assert.That(resources.Completion.TrySetResult(prefab), Is.True);
                 Assert.That(parent.transform.childCount, Is.Zero);
@@ -134,6 +138,193 @@ namespace Core.Tests.EditMode
                 resources.Completion.TrySetCanceled();
                 Object.DestroyImmediate(prefab);
                 Object.DestroyImmediate(parent);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ReplacingPoolDestroysIssuedAndWarmedInstancesBeforeReleasingPrefab()
+        {
+            yield return new EnterPlayMode();
+
+            var parent = new GameObject("Pool Test Parent");
+            var foreign = new GameObject("Unrelated Child");
+            foreign.transform.SetParent(parent.transform);
+            var prefab = new GameObject("Pool Prefab");
+            var resources = new ControlledPrefabLoad();
+
+            try
+            {
+                using var lifetime = new Lifetime();
+                using var oldPool = MakePool(resources);
+                oldPool.Init(2, parent.transform, lifetime);
+                var pending = oldPool.SpawnAsync(CancellationToken.None);
+                Assert.That(resources.Completion.TrySetResult(prefab), Is.True);
+                var deadline = Time.realtimeSinceStartupAsDouble + 5;
+                while (pending.Status == UniTaskStatus.Pending && Time.realtimeSinceStartupAsDouble < deadline)
+                {
+                    yield return null;
+                }
+
+                Assert.That(pending.Status, Is.EqualTo(UniTaskStatus.Succeeded));
+                var issued = pending.GetAwaiter().GetResult();
+                var warmed = parent.transform.Cast<Transform>().Single(child => child != issued && child != foreign.transform);
+                Assert.That(issued.gameObject.activeSelf, Is.True);
+                Assert.That(warmed.gameObject.activeSelf, Is.False);
+                using var cancelled = new CancellationTokenSource();
+                var probe = warmed.gameObject.AddComponent<PoolEnableProbe>();
+                probe.Enabled = cancelled.Cancel;
+                var cancelledSpawn = Assert.Catch<OperationCanceledException>(() =>
+                    oldPool.SpawnAsync(cancelled.Token).GetAwaiter().GetResult());
+                Assert.That(cancelledSpawn.CancellationToken, Is.EqualTo(cancelled.Token));
+                Assert.That(warmed.gameObject.activeSelf, Is.False);
+                probe.Enabled = null;
+                var reused = oldPool.SpawnAsync(CancellationToken.None).GetAwaiter().GetResult();
+                Assert.That(reused, Is.SameAs(warmed));
+                oldPool.Despawn(reused);
+
+                Assert.That(resources.PrefabOwner, Is.Not.SameAs(lifetime));
+                Assert.That(resources.PrefabOwner.IsOngoing, Is.True);
+
+                oldPool.Despawn(foreign.transform);
+                oldPool.Dispose();
+                Assert.That(resources.PrefabOwner.IsOngoing, Is.True);
+                Assert.That(lifetime.IsOngoing, Is.True);
+
+                var replacementResources = new ControlledPrefabLoad();
+                using var replacement = MakePool(replacementResources);
+                replacement.Init(0, parent.transform, lifetime);
+                Assert.That(replacementResources.Completion.TrySetResult(prefab), Is.True);
+                var current = replacement.SpawnAsync(CancellationToken.None).GetAwaiter().GetResult();
+
+                deadline = Time.realtimeSinceStartupAsDouble + 5;
+                while (resources.PrefabOwner.IsOngoing && Time.realtimeSinceStartupAsDouble < deadline)
+                {
+                    yield return null;
+                }
+
+                Assert.That(resources.PrefabOwner.IsOngoing, Is.False);
+                Assert.That(issued == null && warmed == null, Is.True);
+                Assert.That(foreign.activeSelf, Is.True);
+                Assert.That(current.gameObject.activeSelf, Is.True);
+                Assert.That(replacementResources.PrefabOwner.IsOngoing, Is.True);
+                Assert.That(parent.transform.Cast<Transform>(), Is.EquivalentTo(new[] { foreign.transform, current }));
+            }
+            finally
+            {
+                resources.Completion.TrySetCanceled();
+                Object.Destroy(parent);
+                Object.Destroy(prefab);
+            }
+        }
+
+        [Test]
+        public void DisposingPoolTwiceDestroysNestedComponentCloneAndReleasesOnlyItsPrefab()
+        {
+            var parent = new GameObject("Pool Test Parent");
+            var prefab = new GameObject("Pool Prefab");
+            var child = new GameObject("Nested Component");
+            child.transform.SetParent(prefab.transform);
+            child.AddComponent<NavigationTestView>();
+            var resources = new ControlledPrefabLoad();
+
+            try
+            {
+                using var lifetime = new Lifetime();
+                using IPoolController<NavigationTestView> pool =
+                    new PoolController<NavigationTestView>(new DiContainer(), resources, new AssetReference("test-guid"));
+                pool.Init(0, parent.transform, lifetime);
+                Assert.That(resources.Completion.TrySetResult(prefab), Is.True);
+                var item = pool.SpawnAsync(CancellationToken.None).GetAwaiter().GetResult();
+                var root = item.transform.parent;
+                var cancellations = 0;
+                using var observation = resources.PrefabOwner.CancellationToken.Register(() => cancellations++);
+
+                pool.Dispose();
+                pool.Dispose();
+
+                Assert.That(item == null && root == null, Is.True);
+                Assert.That(parent.transform.childCount, Is.Zero);
+                Assert.That(cancellations, Is.EqualTo(1));
+                Assert.That(resources.PrefabOwner.IsOngoing, Is.False);
+                Assert.That(lifetime.IsOngoing, Is.True);
+                Assert.Throws<ObjectDisposedException>(() => pool.Init(0, parent.transform, lifetime));
+            }
+            finally
+            {
+                resources.Completion.TrySetCanceled();
+                Object.DestroyImmediate(parent);
+                Object.DestroyImmediate(prefab);
+            }
+        }
+
+        [Test]
+        public void SpawnWithMissingInjectionDestroysFailedCloneBeforeReleasingPrefab()
+        {
+            var parent = new GameObject("Pool Test Parent");
+            var prefab = new GameObject("Pool Prefab");
+            var source = prefab.AddComponent<PoolInjectedView>();
+            var resources = new ControlledPrefabLoad();
+
+            try
+            {
+                using var lifetime = new Lifetime();
+                using var pool = new PoolController<PoolInjectedView>(
+                    new DiContainer(), resources, new AssetReference("test-guid"));
+                pool.Init(0, parent.transform, lifetime);
+                Assert.That(resources.Completion.TrySetResult(prefab), Is.True);
+
+                PoolInjectedView[] viewsAtRelease = null;
+                using var observation = resources.PrefabOwner.CancellationToken.Register(() =>
+                    viewsAtRelease = Object.FindObjectsByType<PoolInjectedView>(
+                        FindObjectsInactive.Include, FindObjectsSortMode.None));
+
+                Assert.Throws<ZenjectException>(() => pool.SpawnAsync(CancellationToken.None).GetAwaiter().GetResult());
+
+                Assert.That(viewsAtRelease, Is.EqualTo(new[] { source }));
+                Assert.That(resources.PrefabOwner.IsOngoing, Is.False);
+                Assert.That(lifetime.IsOngoing, Is.True);
+                Assert.That(parent.transform.childCount, Is.Zero);
+            }
+            finally
+            {
+                resources.Completion.TrySetCanceled();
+                Object.DestroyImmediate(parent);
+                Object.DestroyImmediate(prefab);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator DestroyingPoolParentCancelsPendingRequestAndReleasesPrefabOwner()
+        {
+            yield return new EnterPlayMode();
+
+            var parent = new GameObject("Pool Test Parent");
+            var prefab = new GameObject("Late Prefab");
+            var resources = new ControlledPrefabLoad();
+            try
+            {
+                using var lifetime = new Lifetime();
+                using var pool = MakePool(resources);
+                pool.Init(0, parent.transform, lifetime);
+                var pending = pool.SpawnAsync(CancellationToken.None);
+                Assert.That(pending.Status, Is.EqualTo(UniTaskStatus.Pending));
+
+                Object.Destroy(parent);
+                yield return null;
+
+                Assert.That(parent == null, Is.True);
+                Assert.That(pending.Status, Is.EqualTo(UniTaskStatus.Canceled));
+                Assert.That(resources.PrefabOwner.IsOngoing, Is.False);
+                Assert.That(lifetime.IsOngoing, Is.True);
+                Assert.That(resources.Completion.TrySetResult(prefab), Is.True);
+                Assert.Catch<OperationCanceledException>(() =>
+                    pool.SpawnAsync(CancellationToken.None).GetAwaiter().GetResult());
+            }
+            finally
+            {
+                resources.Completion.TrySetCanceled();
+                Object.Destroy(parent);
+                Object.Destroy(prefab);
             }
         }
 
@@ -732,6 +923,25 @@ namespace Core.Tests.EditMode
         private static PoolController<Transform> MakePool(IResourceLoadService resources) =>
             new(new DiContainer(), resources, new AssetReference("test-guid"));
 
+        public sealed class PoolEnableProbe : MonoBehaviour
+        {
+            public Action Enabled { get; set; }
+
+            private void OnEnable() => Enabled?.Invoke();
+        }
+
+        public sealed class PoolInjectedView : MonoBehaviour
+        {
+            [Inject]
+            private void Construct(PoolInjectionDependency dependency)
+            {
+            }
+        }
+
+        public sealed class PoolInjectionDependency
+        {
+        }
+
         public sealed class NavigationTestView : MonoBehaviour, IBaseScreen
         {
         }
@@ -873,12 +1083,14 @@ namespace Core.Tests.EditMode
         {
             public List<Request> Requests { get; } = new();
             public GameObject ReadyPrefab { get; set; }
+            public ILifetime PrefabOwner { get; private set; }
             public UniTaskCompletionSource<GameObject> Completion { get; } = new();
             public int Calls { get; private set; }
 
             public async UniTask<T> LoadAsync<T>(AssetReference assetReference, ILifetime lifetime)
             {
                 Calls++;
+                PrefabOwner = lifetime;
                 return (T)(object)await Completion.Task;
             }
 
@@ -907,8 +1119,13 @@ namespace Core.Tests.EditMode
                 where T : Component => Unexpected<T>();
             public UniTask<T> LoadWithComponentAsync<T>(string key, ILifetime lifetime)
                 where T : Component => Unexpected<T>();
-            public UniTask<T> LoadAndReleaseAsync<T>(string key) => Unexpected<T>();
-            public UniTask<T> LoadAndReleaseAsync<T>(AssetReference assetReference) => Unexpected<T>();
+            public UniTask<TResult> LoadAndConvertAsync<TAsset, TResult>(
+                string key, Func<TAsset, TResult> convert, CancellationToken cancellationToken = default) =>
+                Unexpected<TResult>();
+            public UniTask<TResult> LoadAndConvertAsync<TAsset, TResult>(
+                AssetReference assetReference, Func<TAsset, TResult> convert,
+                CancellationToken cancellationToken = default) =>
+                Unexpected<TResult>();
 
             private UniTask<T> Unexpected<T>()
             {

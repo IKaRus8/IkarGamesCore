@@ -2,7 +2,7 @@
 
 `com.ikargames.core` provides shared gameplay services and Unity integrations. The package includes domain APIs for currencies, inventory, purchases, rewards, JSON saves, effects, and modifiers, alongside Unity modules for Zenject, Addressables, resource lifetimes, and screens. The package targets Unity `6000.7.1f1`.
 
-[Install](#install) · [Upgrade from v2](#upgrade-from-v2) · [Purchase button](#ui-toolkit-purchase-sample) · [Economy and Rewards](#economy-and-rewards-sample) · [UI Toolkit Navigation](#ui-toolkit-navigation-sample)
+[Install](#install) · [Upgrade from v2](#upgrade-from-v2) · [Resources and pools](#addressable-resources-and-pools) · [Purchase button](#ui-toolkit-purchase-sample) · [Economy and Rewards](#economy-and-rewards-sample) · [UI Toolkit Navigation](#ui-toolkit-navigation-sample)
 
 ## Install
 
@@ -108,7 +108,7 @@ Use [CoreInstaller](CoreInstaller.cs) in `ProjectContext` for the eight included
 | Installer | Scope | Service and ownership |
 | --- | --- | --- |
 | `EventBusInstaller` | Included | `IEventBus`. The project context owns the bus. Each subscriber ends its own lifetime. |
-| `ResourceLoaderInstaller` | Included | `IResourceLoadService`. The caller supplies an `ILifetime` for each resource use. |
+| `ResourceLoaderInstaller` | Included | `IResourceLoadService`. Use the [resource and pool lifetime contracts](#addressable-resources-and-pools). |
 | `SavesInstaller` | Included | `ISaveService`. The project context disposes `SaveService`. |
 | `CurrenciesInstaller` | Included | `ICurrenciesController`. The controller owns wallets and their balances. |
 | `InventoryInstaller` | Included | `IInventory`. The inventory owns stored items. |
@@ -120,6 +120,19 @@ Use [CoreInstaller](CoreInstaller.cs) in `ProjectContext` for the eight included
 For a tick that needs to clean up effect contexts, use `IReadOnlyList<string> expiredIds = effects.AdvanceDurationsAndGetExpiredIds(targetId, shouldAdvance)` with an `IEffectSystemWithExpiry` in place of `AdvanceDurations` for that tick. The returned IDs identify effects that expired on that target during this tick. `EffectsChanged` is published synchronously before the method returns, so a handler can reapply an effect with the same ID. If `expiredIds.Count > 0`, clean up the consumer-owned contexts for the expired applications and preserve any replacement context for the same target and ID. `GetEffects(targetId)` returns an independent snapshot of the target's effect states.
 
 Compose `ProjectInitializer` with your phases and `ModifierSystem<TStat>` with your percent-stat predicate. Give both the same bus resolved from `ProjectContext`. The modifier system clamps calculated percent stats to `[0, 1]` even when there are no modifiers.
+
+### Addressable resources and pools
+
+Use `LoadAndConvertAsync<TAsset, TResult>` with an Addressables key or an `AssetReference`. It replaces both `LoadAndReleaseAsync` overloads.
+
+```csharp
+var configText = await resources.LoadAndConvertAsync<TextAsset, string>(
+    key, text => text.text, cancellationToken);
+```
+
+The converter runs synchronously while the asset is loaded. Copy any needed data and materialize sequences inside the converter. The result must stand on its own, with no nested Unity object references or deferred reads from the asset. A direct `UnityEngine.Object` result throws `InvalidOperationException`. The loader releases the Addressables handle in `finally`, before returning the result. Use `LoadAsync<T>(key, lifetime)` or its `AssetReference` overload for Unity objects that must stay loaded while in use. [Resource loading contract](ResourceLoader/Interfaces/IResourceLoadService.cs)
+
+`IPoolController<T>` extends `IDisposable`. The pool owns its prefab lifetime throughout warmup and use. Ending the lifetime passed to `Init`, destroying the parent, or calling `Dispose` closes the pool. The pool destroys its active and inactive instances and releases its prefab after they are destroyed. Repeated disposal has no effect. To replace a pool early, dispose it and initialize a new controller. [Pool contract](Pools/Interfaces/IPoolController.cs) · [Pool implementation](Pools/PoolController.cs)
 
 ### Shared events and subscriber lifetime
 
@@ -403,6 +416,8 @@ Open **Window → General → Test Runner**, select **EditMode**, and run `Core.
 ## Update or roll back
 
 To update a Git installation, replace its pin with the full SHA of the published commit you want to use. Let Unity resolve the dependencies, verify the resolved revision in `Packages/packages-lock.json`, run the package tests, and exercise the affected application flows. Commit `Packages/manifest.json` and the Unity-generated `Packages/packages-lock.json` together.
+
+When updating Core in WordArena or Survival, update `IResourceLoadService` test doubles to implement both `LoadAndConvertAsync` overloads.
 
 When updating from `v1.0.0`, change the package pin and the consumer code together. Update resource and inventory models, handler registrations, and serialization adapters to the string contract. Then run the tests against the resolved v2 revision.
 

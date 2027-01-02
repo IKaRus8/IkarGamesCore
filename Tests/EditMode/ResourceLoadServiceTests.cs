@@ -1,8 +1,12 @@
 using System;
 using System.Collections;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using Core.ResourceLoader;
 using Cysharp.Threading.Tasks;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
 using UnityEngine.AddressableAssets.ResourceLocators;
@@ -135,7 +139,191 @@ namespace Core.Tests.EditMode
             }
         }
 
-        private static IEnumerator WaitForCompletion(params UniTask<string>[] tasks)
+        [UnityTest]
+        public IEnumerator ConversionReturnsCopiedDataAndReleasesTheAssetOnce()
+        {
+            using var service = new ResourcesLoadService();
+            var conversion = service.LoadAndConvertAsync<string, int>(_key, asset =>
+            {
+                Assert.That(_provider.Releases, Is.Zero);
+                return asset.Length;
+            });
+
+            _provider.Pending.Complete("Resource", true, null);
+            yield return WaitForCompletion(conversion);
+            Assert.That(conversion.GetAwaiter().GetResult(), Is.EqualTo(8));
+            Assert.That(_provider.Releases, Is.EqualTo(1));
+        }
+
+        [UnityTest]
+        public IEnumerator ConversionExceptionIsPropagatedAndReleasesTheAssetOnce()
+        {
+            using var service = new ResourcesLoadService();
+            var expected = new FormatException("Malformed resource.");
+            var conversion = service.LoadAndConvertAsync<string, int>(new AssetReference(_key), _ => throw expected);
+
+            _provider.Pending.Complete("Resource", true, null);
+            yield return WaitForCompletion(conversion);
+            Assert.That(Assert.Throws<FormatException>(() => conversion.GetAwaiter().GetResult()), Is.SameAs(expected));
+            Assert.That(_provider.Releases, Is.EqualTo(1));
+        }
+
+        [UnityTest]
+        public IEnumerator CancellationStopsConversionBeforeTheAssetLoadsAndReleasesItOnce()
+        {
+            using var service = new ResourcesLoadService();
+            using var cancellation = new CancellationTokenSource();
+            var conversion = service.LoadAndConvertAsync<string, int>(
+                _key, _ => throw new AssertionException("An aborted load must skip conversion."), cancellation.Token);
+            Assert.That(_provider.Loads, Is.EqualTo(1));
+
+            var cancel = Task.Run(cancellation.Cancel);
+            try
+            {
+                yield return WaitFor(() => cancel.IsCompleted, "Cancelling the load took too long.");
+                cancel.GetAwaiter().GetResult();
+                yield return WaitForCompletion(conversion);
+                var exception = Assert.Catch<OperationCanceledException>(() => conversion.GetAwaiter().GetResult());
+                Assert.That(exception.CancellationToken, Is.EqualTo(cancellation.Token));
+            }
+            finally
+            {
+                _provider.Pending.Complete("Resource", true, null);
+            }
+
+            yield return WaitFor(() => _provider.Releases > 0, "The late asset was not released.");
+            Assert.That(_provider.Releases, Is.EqualTo(1));
+        }
+
+        [UnityTest]
+        public IEnumerator ConversionRejectsTheLoadedUnityObjectAndReleasesItOnce()
+        {
+            using var service = new ResourcesLoadService();
+            var key = $"{_key}-object";
+            _locator.Add(key, new ResourceLocationBase(key, key, _provider.ProviderId, typeof(TextAsset)));
+            var asset = new TextAsset("Resource");
+            try
+            {
+                var conversion = service.LoadAndConvertAsync<TextAsset, object>(key, loaded => loaded);
+
+                _provider.Pending.Complete(asset, true, null);
+                yield return WaitForCompletion(conversion);
+                Assert.Throws<InvalidOperationException>(() => conversion.GetAwaiter().GetResult());
+                Assert.That(_provider.Releases, Is.EqualTo(1));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(asset);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator CopiedDataOutlivesItsBundleAndLifetimeKeepsTheReloadedAssetAlive()
+        {
+            const string bundleName = "resource-copy.bundle";
+            const string sourceFile = "source.txt";
+            const string payload = "Bundle resource";
+            var fixtureName = $"igc15-{_key}";
+            var assetFolder = $"Assets/{fixtureName}";
+            var assetPath = $"{assetFolder}/{sourceFile}";
+            var bundleDirectory = Path.Combine(Path.GetTempPath(), fixtureName);
+            var bundlePath = Path.Combine(bundleDirectory, bundleName);
+            var assetProvider = new BundledAssetProvider();
+            assetProvider.Initialize($"{fixtureName}-asset-provider", null);
+            var bundleProvider = new TestAssetBundleProvider();
+            bundleProvider.Initialize($"{fixtureName}-bundle-provider", null);
+            var locator = new ResourceLocationMap(fixtureName);
+            var providers = Addressables.ResourceManager.ResourceProviders;
+
+            try
+            {
+                AssetDatabase.CreateFolder("Assets", fixtureName);
+                File.WriteAllText(Path.Combine(Application.dataPath, fixtureName, sourceFile), payload);
+                AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceSynchronousImport);
+                Directory.CreateDirectory(bundleDirectory);
+                var build = new AssetBundleBuild
+                {
+                    assetBundleName = bundleName,
+                    assetNames = new[] { assetPath },
+                    addressableNames = new[] { fixtureName }
+                };
+                var manifest = BuildPipeline.BuildAssetBundles(bundleDirectory, new[] { build },
+                    BuildAssetBundleOptions.None, EditorUserBuildSettings.activeBuildTarget);
+                Assert.That(manifest != null, Is.True, "The temporary test bundle did not build.");
+
+                var bundle = new ResourceLocationBase(bundleName, bundlePath, bundleProvider.ProviderId,
+                    typeof(IAssetBundleResource))
+                {
+                    Data = new AssetBundleRequestOptions { BundleName = bundleName }
+                };
+                locator.Add(fixtureName, new ResourceLocationBase(fixtureName, fixtureName, assetProvider.ProviderId,
+                    typeof(TextAsset), bundle));
+                providers.Add(bundleProvider);
+                providers.Add(assetProvider);
+                Addressables.AddResourceLocator(locator);
+
+                using var service = new ResourcesLoadService();
+                TextAsset original = null;
+                var conversion = service.LoadAndConvertAsync<TextAsset, (string Text, int ByteCount)>(fixtureName, asset =>
+                {
+                    original = asset;
+                    return (asset.text, asset.bytes.Length);
+                });
+                yield return WaitFor(() => conversion.Status != UniTaskStatus.Pending, "Asset conversion did not finish.");
+                var model = conversion.GetAwaiter().GetResult();
+                yield return WaitFor(() => original == null, "The converted asset survived its bundle unload.");
+                Assert.That(model.Text, Is.EqualTo(payload));
+                Assert.That(model.ByteCount, Is.EqualTo(payload.Length));
+
+                using var lifetime = new Lifetime();
+                var loading = service.LoadAsync<TextAsset>(fixtureName, lifetime);
+                yield return WaitFor(() => loading.Status != UniTaskStatus.Pending, "The asset did not reload.");
+                var liveAsset = loading.GetAwaiter().GetResult();
+                yield return null;
+                Assert.That(liveAsset != null, Is.True);
+                Assert.That(liveAsset.text, Is.EqualTo(payload));
+
+                lifetime.Dispose();
+                yield return WaitFor(() => liveAsset == null, "The lifetime ended without unloading the asset.");
+            }
+            finally
+            {
+                TestAssetBundleProvider.FinishUnload(bundlePath);
+                Addressables.RemoveResourceLocator(locator);
+                providers.Remove(assetProvider);
+                providers.Remove(bundleProvider);
+                AssetDatabase.DeleteAsset(assetFolder);
+                if (Directory.Exists(bundleDirectory))
+                {
+                    Directory.Delete(bundleDirectory, recursive: true);
+                }
+            }
+        }
+
+        private static IEnumerator WaitFor(Func<bool> finished, string failure)
+        {
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            var timeout = TimeSpan.FromSeconds(10);
+            while (!finished() && elapsed.Elapsed < timeout)
+            {
+                yield return null;
+            }
+
+            Assert.That(finished(), Is.True, failure);
+        }
+
+        private sealed class TestAssetBundleProvider : AssetBundleProvider
+        {
+            public static void FinishUnload(string path)
+            {
+                if (UnloadingBundles.TryGetValue(path, out var unload))
+                {
+                    unload.WaitForCompletion();
+                }
+            }
+        }
+
+        private static IEnumerator WaitForCompletion<T>(params UniTask<T>[] tasks)
         {
             foreach (var task in tasks)
             {
