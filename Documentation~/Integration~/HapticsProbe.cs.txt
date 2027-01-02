@@ -1,0 +1,24 @@
+using Core.Utilities.Feedback;
+using UnityEngine;
+
+// Device-only integration project. One explicit tap per cue, no automatic playback.
+public sealed class HapticsProbe : MonoBehaviour
+{
+    private readonly PlatformHaptics _device = new();
+    private readonly HapticCue[] _cues = { HapticCue.Selection, HapticCue.Impact, HapticCue.Success, HapticCue.Error };
+
+    [RuntimeInitializeOnLoadMethod]
+    private static void StartProbe() => new GameObject("Haptics probe").AddComponent<HapticsProbe>();
+
+    private void OnGUI()
+    {
+        var style = new GUIStyle(GUI.skin.button) { fontSize = Mathf.Max(18, Screen.width / 24) };
+        for (var i = 0; i < _cues.Length; i++)
+        {
+            var rect = new Rect(Screen.width * .1f, Screen.height * (.1f + i * .2f),
+                Screen.width * .8f, Screen.height * .16f);
+            if (GUI.Button(rect, _cues[i].ToString(), style))
+                _device.Play(_cues[i]);
+        }
+    }
+}

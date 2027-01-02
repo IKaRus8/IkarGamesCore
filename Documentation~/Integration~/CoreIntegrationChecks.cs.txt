@@ -30,6 +30,8 @@ public static class CoreIntegrationChecks
 
     private static readonly string[] ModularAssemblyPaths =
     {
+        "Audio/Core.Audio.asmdef",
+        "Tests/Audio/Core.Audio.Tests.asmdef",
         "Currencies/Core.Currencies.Unity.asmdef",
         "Domain/Currencies/Core.Currencies.asmdef",
         "Domain/EffectSystem/Core.EffectSystem.asmdef",
@@ -46,6 +48,7 @@ public static class CoreIntegrationChecks
         "ResourceLoader/Core.ResourceLoader.asmdef",
         "Saves/Core.Saves.Unity.asmdef",
         "ScreenManager/Core.ScreenManager.asmdef",
+        "ScreenManager/Editor/Core.ScreenManager.Editor.asmdef",
         "Utilities/Core.Utilities.asmdef"
     };
 
@@ -62,8 +65,9 @@ public static class CoreIntegrationChecks
         var assemblyPaths = ResolveAssemblyPaths(corePackage.resolvedPath);
         var editorAssemblies = CompilationPipeline.GetAssemblies(AssembliesType.Editor);
         var playerAssemblies = CompilationPipeline.GetAssemblies(AssembliesType.Player);
-        VerifyAssemblies(editorAssemblies, AssembliesType.Editor, withTestables, assemblyPaths);
-        VerifyAssemblies(playerAssemblies, AssembliesType.Player, false, assemblyPaths);
+        bool withAudio = packages.Any(package => package.name == "com.unity.modules.audio");
+        VerifyAssemblies(editorAssemblies, AssembliesType.Editor, withTestables, withAudio, assemblyPaths);
+        VerifyAssemblies(playerAssemblies, AssembliesType.Player, false, withAudio, assemblyPaths);
 
         var settings = AddressableAssetSettingsDefaultObject.GetSettings(true);
         Require(settings != null && settings.DefaultGroup != null, "Addressables settings or default group are missing.");
@@ -76,6 +80,26 @@ public static class CoreIntegrationChecks
         string guid = AssetDatabase.AssetPathToGUID(PayloadPath);
         Require(!string.IsNullOrEmpty(guid), "Addressables payload was not imported.");
         settings.CreateOrMoveEntry(guid, settings.DefaultGroup).address = "core-integration-payload";
+        if (assemblyPaths.Contains("Audio/Core.Audio.asmdef"))
+        {
+            const string scenePath = "Assets/WorkshopLoft.unity";
+            if (!File.Exists(scenePath))
+            {
+                EnsureBootstrapScene();
+                EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+                var loft = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+                try
+                {
+                    Require(EditorSceneManager.SaveScene(loft, scenePath), "Could not save the workshop scene.");
+                }
+                finally
+                {
+                    EditorSceneManager.CloseScene(loft, true);
+                }
+            }
+
+            settings.CreateOrMoveEntry(AssetDatabase.AssetPathToGUID(scenePath), settings.DefaultGroup).address = "workshop/loft";
+        }
         AssetDatabase.SaveAssets();
 
         File.WriteAllLines("Artifacts/registered-packages.tsv", new[] { "name\tversion\tsource\tpackageId\tresolvedPath" }
@@ -89,28 +113,53 @@ public static class CoreIntegrationChecks
     public static void BuildPlayer()
     {
         VerifyImport();
+        Build(BuildTarget.StandaloneWindows64, "Artifacts/Player/CoreIntegration.exe", "player-build");
+    }
+
+    public static void BuildHapticsProbe()
+    {
+        Require(File.Exists("Assets/HapticsProbe.cs"), "Create a project with -WithHapticsProbe.");
+        var target = EditorUserBuildSettings.activeBuildTarget;
+        Require(target == BuildTarget.Android || target == BuildTarget.iOS, "Select Android or iOS.");
+        Require(AddressableAssetSettingsDefaultObject.GetSettings(true) != null, "Addressables setup failed.");
+        if (target == BuildTarget.Android)
+        {
+            EditorUserBuildSettings.buildAppBundle = false;
+            EditorUserBuildSettings.exportAsGoogleAndroidProject = false;
+        }
+        Build(target, target == BuildTarget.Android ? "Artifacts/Android/Probe.apk" : "Artifacts/iOS", target + "-build");
+    }
+
+    private static void EnsureBootstrapScene()
+    {
         if (!File.Exists(ScenePath))
         {
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             Require(EditorSceneManager.SaveScene(scene, ScenePath), "Could not save the integration scene.");
         }
+    }
 
+    private static void Build(BuildTarget target, string playerPath, string reportName)
+    {
+        EnsureBootstrapScene();
         AddressableAssetSettings.BuildPlayerContent(out var addressablesResult);
         Require(addressablesResult != null && string.IsNullOrEmpty(addressablesResult.Error),
             $"Addressables build failed: {addressablesResult?.Error}");
-        const string playerPath = "Artifacts/Player/CoreIntegration.exe";
         Directory.CreateDirectory(Path.GetDirectoryName(playerPath));
         BuildReport report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
         {
             scenes = new[] { ScenePath },
             locationPathName = playerPath,
-            target = BuildTarget.StandaloneWindows64,
+            target = target,
             options = BuildOptions.None
         });
         var summary = report.summary;
-        File.WriteAllText("Artifacts/player-build.txt",
+        File.WriteAllText($"Artifacts/{reportName}.txt",
             $"{summary.result}; errors={summary.totalErrors}; warnings={summary.totalWarnings}; output={summary.outputPath}");
-        Require(summary.result == BuildResult.Succeeded && summary.totalErrors == 0 && File.Exists(playerPath),
+        bool outputExists = target == BuildTarget.iOS
+            ? File.Exists(Path.Combine(playerPath, "Unity-iPhone.xcodeproj/project.pbxproj"))
+            : File.Exists(playerPath);
+        Require(summary.result == BuildResult.Succeeded && summary.totalErrors == 0 && outputExists,
             $"Player build failed: {summary.result} ({summary.totalErrors} errors).");
     }
 
@@ -127,14 +176,16 @@ public static class CoreIntegrationChecks
     }
 
     private static void VerifyAssemblies(Assembly[] assemblies, AssembliesType target, bool expectCoreTests,
-        string[] assemblyPaths)
+        bool withAudio, string[] assemblyPaths)
     {
         string packagePrefix = $"Packages/{CorePackage}/";
         var byName = assemblies.ToDictionary(assembly => assembly.name, StringComparer.Ordinal);
         var expectedPaths = assemblyPaths
-            .Where(path => target == AssembliesType.Editor || !path.EndsWith("/FolderStructureGenerator.Editor.asmdef",
+            .Where(path => target == AssembliesType.Editor || !path.EndsWith(".Editor.asmdef",
                 StringComparison.Ordinal))
-            .Where(path => expectCoreTests || Path.GetFileNameWithoutExtension(path) != CoreTests)
+            .Where(path => withAudio || !Path.GetFileName(path).StartsWith("Core.Audio.", StringComparison.Ordinal))
+            .Where(path => expectCoreTests || (Path.GetFileNameWithoutExtension(path) != CoreTests &&
+                path != "Tests/Audio/Core.Audio.Tests.asmdef"))
             .ToDictionary(path => Path.GetFileNameWithoutExtension(path), path => packagePrefix + path,
                 StringComparer.Ordinal);
         var packageAssemblies = assemblies.Where(assembly => assembly.name == "Core" ||

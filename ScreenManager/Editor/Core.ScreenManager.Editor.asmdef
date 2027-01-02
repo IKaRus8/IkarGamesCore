@@ -1,0 +1,14 @@
+{
+    "name": "Core.ScreenManager.Editor",
+    "rootNamespace": "Core.ScreenManager.Editor",
+    "references": [
+        "Core.ScreenManager",
+        "Unity.Addressables.Editor"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "overrideReferences": true,
+    "precompiledReferences": [],
+    "autoReferenced": true
+}
