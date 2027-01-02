@@ -23,10 +23,14 @@ namespace Core.Rewards
         /// <inheritdoc />
         public bool Uses(ISaveService saves) => ReferenceEquals(_saves, saves) && _inventory.Uses(saves);
 
+        /// <inheritdoc />
         public string Add(IResourceModel reward, string source = null)
         {
             var id = Guid.NewGuid().ToString("N");
-            _inventory.Set(new PendingReward(id, source, reward));
+            var entry = new PendingReward(id, source, reward);
+            if (!_inventory.TrySet(entry, out _))
+                return null;
+
             Flush(id);
             return id;
         }

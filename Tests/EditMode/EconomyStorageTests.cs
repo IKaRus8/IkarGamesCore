@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Core.Currencies;
 using Core.Events;
 using Core.Inventory;
+using Core.Inventory.Interfaces;
 using Core.Saves;
 using NUnit.Framework;
 using UnityEngine;
@@ -117,6 +118,72 @@ namespace Core.Tests.EditMode
             Assert.That(reopened.TryConsume(string.Empty), Is.False);
             Assert.That(reopened.TryConsume(null), Is.False);
             Assert.That(saves.Writes.Count, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void InventoryTrySetReportsNullItemWithoutSaving()
+        {
+            var saves = new MemorySaveService();
+            IInventory inventory = new InventoryStore(saves);
+
+            Assert.That(inventory.TrySet(null, out var reason), Is.False);
+            Assert.That(reason, Is.EqualTo(InventorySetFailure.NullItem));
+            Assert.That(inventory.Items, Is.Empty);
+            Assert.That(saves.Writes, Is.Empty);
+            LogAssert.NoUnexpectedReceived();
+        }
+
+        [TestCase(null, "book", InventorySetFailure.EmptyId)]
+        [TestCase("", "book", InventorySetFailure.EmptyId)]
+        [TestCase("book", null, InventorySetFailure.EmptyType)]
+        [TestCase("book", "", InventorySetFailure.EmptyType)]
+        [TestCase("book", " \t", InventorySetFailure.EmptyType)]
+        public void InventoryTrySetReportsInvalidIdOrTypeWithoutSaving(string id, string type,
+            InventorySetFailure expectedReason)
+        {
+            var saves = new MemorySaveService();
+            IInventory inventory = new InventoryStore(saves);
+
+            Assert.That(inventory.TrySet(new TestBook(id, type), out var reason), Is.False);
+            Assert.That(reason, Is.EqualTo(expectedReason));
+            Assert.That(inventory.Items, Is.Empty);
+            Assert.That(saves.Writes, Is.Empty);
+            LogAssert.NoUnexpectedReceived();
+        }
+
+        [Test]
+        public void InventoryTrySetReportsTypeConflictAndPreservesTheOwnedItem()
+        {
+            var saves = new MemorySaveService();
+            IInventory inventory = new InventoryStore(saves);
+            var book = new TestBook("shared");
+            inventory.Set(book);
+            saves.Writes.Clear();
+
+            Assert.That(inventory.TrySet(new TestBooster(book.Id, 1), out var reason), Is.False);
+            Assert.That(reason, Is.EqualTo(InventorySetFailure.TypeConflict));
+            Assert.That(inventory.Items.Values.Single(), Is.SameAs(book));
+            Assert.That(saves.Writes, Is.Empty);
+            LogAssert.NoUnexpectedReceived();
+        }
+
+        [Test]
+        public void InventoryTrySetInsertsAndReplacesAnItemOfTheSameType()
+        {
+            var saves = new MemorySaveService();
+            IInventory inventory = new InventoryStore(saves);
+            var initial = new TestBooster("boost", 1);
+            var updated = new TestBooster(initial.Id, 3);
+
+            Assert.That(inventory.TrySet(initial, out var reason), Is.True);
+            Assert.That(reason, Is.EqualTo(InventorySetFailure.None));
+            Assert.That(inventory.Items[initial.Id], Is.SameAs(initial));
+
+            Assert.That(inventory.TrySet(updated, out reason), Is.True);
+            Assert.That(reason, Is.EqualTo(InventorySetFailure.None));
+            Assert.That(inventory.Items.Values.Single(), Is.SameAs(updated));
+            Assert.That(saves.Writes, Has.Count.EqualTo(2));
+            LogAssert.NoUnexpectedReceived();
         }
 
         [Test]

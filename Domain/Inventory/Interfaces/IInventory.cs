@@ -19,6 +19,15 @@ namespace Core.Inventory.Interfaces
         void Set(InventoryItem item);
 
         /// <summary>
+        /// Записывает предмет по ID. Если ID уже занят, тип предмета должен совпадать с типом в инвентаре.
+        /// При отказе сохраняет текущее состояние и сообщает причину без записи в журнал.
+        /// </summary>
+        /// <param name="item">Предмет для записи.</param>
+        /// <param name="reason">Причина отказа или <see cref="InventorySetFailure.None"/> при успехе.</param>
+        /// <returns>true, если предмет записан в инвентарь.</returns>
+        bool TrySet(InventoryItem item, out InventorySetFailure reason);
+
+        /// <summary>
         /// Списывает указанное количество расходуемого предмета, при нуле удаляет запись.
         /// При нехватке, некорректном количестве или отсутствии количества у предмета возвращает false.
         /// </summary>
