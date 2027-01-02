@@ -4,13 +4,14 @@ title: Уточнить владение ресурсами и раннее ос
 status: Review
 assignee: []
 created_date: '2026-12-30T14:07:00Z'
-updated_date: '2027-01-02T14:16:00Z'
+updated_date: '2027-01-02T14:18:00Z'
 labels: []
 dependencies:
   - IGC-5
 references:
   - ResourceLoader/ResourcesLoadService.cs
   - Pools/PoolController.cs
+  - https://github.com/IKaRus8/IkarGamesCore/pull/9
 documentation:
   - Documentation~/PLAN.md
 priority: low
